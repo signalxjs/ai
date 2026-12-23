@@ -6,6 +6,13 @@ follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-23
+
+### Changed
+
+- Version bump in lockstep with `@sigx/ai-agent-claude-code` 0.2.2. An internal protocol
+  type is newer; nothing changes for users.
+
 ## [0.2.1] - 2026-09-22
 
 ### Changed
