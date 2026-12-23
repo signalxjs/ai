@@ -7,6 +7,7 @@
 import { batch } from '@sigx/reactivity';
 import { childScope, evaluate, lvalue, parseCached, ExprError } from '../expr/index.js';
 import { isExprValue, isPlainObject, type ActionStep, type UIPatch, type UISpec } from '../spec/types.js';
+import { own } from '../utils/own.js';
 import { sleep } from './abort.js';
 import { UIActionError, type ActionTable, type HttpOptions, type UIActionContext } from './types.js';
 
@@ -90,26 +91,48 @@ const stateActions: ActionTable = {
     }
 };
 
-function hostAllowed(url: URL, relative: boolean, http: HttpOptions | undefined): boolean {
-    if (relative) return true;
+/** Stands in for the page's address where there is none; `.invalid` never resolves. */
+const NO_BASE = new URL('http://json-ui.invalid/');
+
+function hostListed(url: URL, http: HttpOptions | undefined): boolean {
     const hosts = http?.allowHosts;
     if (!hosts) return false;
     return hosts.some((h) => (h.startsWith('*.') ? url.hostname.endsWith(h.slice(1)) || url.hostname === h.slice(2) : url.hostname === h));
 }
 
+function parseUrl(raw: string, base?: URL): URL | undefined {
+    try {
+        return new URL(raw, base);
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * Where a request goes, or a throw. Decided on the PARSED address only, never
+ * on how the spec wrote it: the origin of the base (`baseUrl`, else the page),
+ * or a listed host. What is returned is what was checked.
+ */
+function requestTarget(raw: string, http: HttpOptions | undefined): string {
+    const baseHref = http?.baseUrl ?? (typeof location !== 'undefined' ? location.href : undefined);
+    const base = baseHref === undefined ? NO_BASE : parseUrl(baseHref);
+    const url = parseUrl(raw) ?? (base && parseUrl(raw, base));
+    if (!url) throw new UIActionError(`"${raw}" is not a valid URL`);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new UIActionError(`"${raw}": only http(s) URLs`);
+    if (!base || url.origin !== base.origin) {
+        if (!hostListed(url, http)) throw new UIActionError(`"${url.hostname}" is not an allowed host — add it to http.allowHosts`);
+        return url.href;
+    }
+    if (base !== NO_BASE) return url.href;
+    // No base: the custom `fetch` gets a path. One that starts with two
+    // slashes would name a host again.
+    if (url.pathname.startsWith('//')) throw new UIActionError(`"${raw}" is not a valid URL`);
+    return url.pathname + url.search;
+}
+
 export function httpAction(http: HttpOptions | undefined): (args: Record<string, unknown>, ctx: UIActionContext) => Promise<unknown> {
     return async (args, ctx) => {
-        const raw = str(args, 'url');
-        const relative = !/^[a-z][a-z0-9+.-]*:/i.test(raw);
-        const base = http?.baseUrl ?? (typeof location !== 'undefined' ? location.href : undefined);
-        let url: URL;
-        try {
-            url = relative ? new URL(raw, base ?? 'http://localhost/') : new URL(raw);
-        } catch {
-            throw new UIActionError(`"${raw}" is not a valid URL`);
-        }
-        if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new UIActionError(`"${raw}": only http(s) URLs`);
-        if (!hostAllowed(url, relative, http)) throw new UIActionError(`"${url.hostname}" is not an allowed host — add it to http.allowHosts`);
+        const target = requestTarget(str(args, 'url'), http);
         const doFetch = http?.fetch ?? globalThis.fetch;
         if (typeof doFetch !== 'function') throw new UIActionError('fetch is not available in this runtime');
         const method = typeof args.method === 'string' ? args.method.toUpperCase() : args.body !== undefined ? 'POST' : 'GET';
@@ -125,7 +148,8 @@ export function httpAction(http: HttpOptions | undefined): (args: Record<string,
         const onAbort = () => timeout.abort(ctx.signal.reason);
         ctx.signal.addEventListener('abort', onAbort, { once: true });
         try {
-            const res = await doFetch(relative && !base ? url.pathname + url.search : url.href, { method, headers, body, signal: timeout.signal });
+            // A redirect could lead to a host nobody allowed, and only the platform sees where: refuse it.
+            const res = await doFetch(target, { method, headers, body, redirect: 'error', signal: timeout.signal });
             const text = await res.text();
             let data: unknown = null;
             try {
@@ -161,7 +185,8 @@ export function builtinActions(options: { readonly spec: () => UISpec; readonly 
         },
         call: (args, ctx) => {
             const name = str(args, 'action');
-            const steps = options.spec().actions?.[name];
+            const table = options.spec().actions;
+            const steps = table && own(table, name);
             if (!Array.isArray(steps)) throw new UIActionError(`no spec action named "${name}"`);
             return ctx.run(steps, childScope(ctx.scope, { $args: isPlainObject(args.args) ? args.args : {} }));
         },

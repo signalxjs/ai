@@ -7,6 +7,7 @@
  */
 
 import type { UINode } from '../spec/types.js';
+import { own } from '../utils/own.js';
 
 export type PropType = 'string' | 'number' | 'boolean' | 'enum' | 'object' | 'array' | 'style' | 'any';
 
@@ -84,5 +85,5 @@ export function defineCatalog(options: CatalogOptions): UICatalog {
 
 /** The prop schema for `name` on `component`, common props included. */
 export function propSchema(component: ComponentDef, name: string): PropSchema | undefined {
-    return component.props?.[name] ?? COMMON_PROPS[name];
+    return (component.props && own(component.props, name)) ?? own(COMMON_PROPS, name);
 }

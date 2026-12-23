@@ -10,6 +10,7 @@
  * a throw) because half-built state is normal while a spec streams in.
  */
 
+import { own } from '../utils/own.js';
 import type { Expr } from './ast.js';
 
 export interface Scope {
@@ -163,7 +164,7 @@ export function evaluate(expr: Expr, scope: Scope | undefined, env: EvalEnv): un
         case 'call':
             return callHelper(expr.name, expr.args, scope, env);
         case 'mcall': {
-            const name = (env.methods ?? METHODS)[expr.method];
+            const name = own(env.methods ?? METHODS, expr.method);
             if (!name) return undefined;
             return callHelper(name, [expr.obj, ...expr.args], scope, env);
         }

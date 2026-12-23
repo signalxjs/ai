@@ -31,13 +31,13 @@ export type ActionTable = Readonly<Record<string, ActionHandler>>;
 
 export interface HttpOptions {
     /**
-     * Hosts an absolute URL may target (`api.example.com`, `*.example.com`).
-     * Relative URLs (same origin) are always allowed; with no list, absolute
-     * URLs are refused.
+     * Hosts a request may go to besides the own origin (`api.example.com`,
+     * `*.example.com`). The own origin is that of `baseUrl`, or of the page.
+     * With no list, every other host is refused. Redirects are not followed.
      */
     readonly allowHosts?: readonly string[];
     readonly fetch?: typeof fetch;
-    /** Resolves relative URLs outside a browser. */
+    /** Resolves relative URLs, and its origin is the own one. Default: the page's address. */
     readonly baseUrl?: string;
     /** Milliseconds before a request is aborted. @default 30000 */
     readonly timeoutMs?: number;

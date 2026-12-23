@@ -13,6 +13,7 @@ import { baseCatalog, type UICatalog } from '../catalog/index.js';
 import { childScope, defaultHelpers, evaluateSource, type EvalEnv, type HelperTable, type Scope } from '../expr/index.js';
 import type { ActionStep, EventBinding, RunMode, UINode, UISpec } from '../spec/types.js';
 import { applyUIChunk, createDocument, mergeDeep, type UIDocument, type UIStreamChunk } from '../stream/index.js';
+import { own } from '../utils/own.js';
 import type { UIEvent } from './registry.js';
 
 export interface UIRuntimeOptions {
@@ -80,7 +81,7 @@ export function createUIRuntime(options: UIRuntimeOptions = {}): UIRuntime {
         lookup(name) {
             // Tracked read: a computed that appears (or changes) later re-runs its readers.
             const def = doc.spec.computed?.[name];
-            if (!def) return undefined;
+            if (!def || !Object.prototype.hasOwnProperty.call(doc.spec.computed, name)) return undefined;
             let c = computeds.get(name);
             if (!c) {
                 c = computed(() => {
@@ -187,7 +188,7 @@ export function createUIRuntime(options: UIRuntimeOptions = {}): UIRuntime {
     function dispatch(node: UINode, event: string, binding: EventBinding, scope: Scope, payload?: UIEvent): void {
         if (controller.signal.aborted) return;
         const steps = Array.isArray(binding) ? binding : binding.steps;
-        const mode: RunMode = (Array.isArray(binding) ? undefined : binding.mode) ?? DEFAULT_MODES[event] ?? 'drop';
+        const mode: RunMode = (Array.isArray(binding) ? undefined : binding.mode) ?? own(DEFAULT_MODES, event) ?? 'drop';
         const entry = entryOf(node, event);
         if (mode === 'drop' && entry.running > 0) return;
         if (mode === 'restart' && entry.running > 0) {

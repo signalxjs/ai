@@ -98,7 +98,8 @@ two cases, never both. A step without `if` ends the group and sees the
 writes. Step values are always resolved live. `else` runs when `if` is
 false.
 Built-ins: `state.set | patch | push | remove | toggle`, `ui.patch`, `http`
-(same-origin by default, `http.allowHosts` for more), `delay`, `emit` (to
+(the own origin, plus the hosts in `http.allowHosts`; redirects are not
+followed), `delay`, `emit` (to
 the host), `call` (a named spec action, with `$args`), `seq`, `all`, `log`.
 Host actions merge over them:
 
