@@ -1,6 +1,6 @@
 /**
  * Our hand-written protocol subset against the generated types of Codex CLI
- * 0.153.4 (`@pwrdrvr/codex-app-server-protocol`, devDependency; `/v2` for the
+ * 0.174.0 (`@pwrdrvr/codex-app-server-protocol`, devDependency; `/v2` for the
  * v2 surface, the root for `initialize` / `getAuthStatus`). Plain assignments:
  * generated → ours proves we read only fields that exist with compatible
  * types; ours → generated proves what we SEND is a valid message.

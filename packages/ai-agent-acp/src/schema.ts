@@ -298,7 +298,11 @@ export type AcpSessionUpdate =
     | { sessionUpdate: 'session_info_update'; title?: string | null; updatedAt?: string | null }
     | (AcpUsageUpdate & { sessionUpdate: 'usage_update' })
     | { sessionUpdate: 'compaction_update'; [key: string]: unknown }
-    | (AcpContentChunk & { sessionUpdate: 'compaction_summary_chunk' });
+    | (AcpContentChunk & { sessionUpdate: 'compaction_summary_chunk' })
+    | { sessionUpdate: 'notice'; [key: string]: unknown }
+    | { sessionUpdate: 'session_message'; [key: string]: unknown }
+    | { sessionUpdate: 'session_message_chunk'; [key: string]: unknown }
+    | { sessionUpdate: 'subagent_update'; [key: string]: unknown };
 
 export interface AcpSessionNotification {
     sessionId: string;
