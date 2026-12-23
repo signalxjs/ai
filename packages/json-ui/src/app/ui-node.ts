@@ -12,8 +12,10 @@
 
 import { toRaw } from '@sigx/reactivity';
 import { component, jsx, type JSXElement } from '@sigx/runtime-core';
-import { childScope, evaluateSource, lvalue, resolveValue, truthy, type Scope } from '../expr/index.js';
+import { propSchema, type PropType } from '../catalog/index.js';
+import { childScope, evaluateSource, lvalue, resolveValue, toText, truthy, type Scope } from '../expr/index.js';
 import { isExprValue, type UINode } from '../spec/types.js';
+import { own } from '../utils/own.js';
 import { keyOf } from './keys.js';
 import type { UIComponentProps, UIEvent, UIModel, UIRegistry } from './registry.js';
 import type { UIRuntime } from './runtime.js';
@@ -69,13 +71,25 @@ function scopeForItem(parent: Scope, item: unknown, index: number, as: string, i
 
 const warned = new Set<string>();
 
+/**
+ * An object the spec gave for a prop, as the catalog declares that prop. A
+ * component may show a text prop as a child, and the renderer takes an object
+ * there for an element, so text arrives as text. A number, a boolean or a prop
+ * nobody declared has no use for an object: `undefined`, and it is left out.
+ */
+function plainProp(value: object, type: PropType | undefined): unknown {
+    if (type === 'object' || type === 'array' || type === 'style' || type === 'any') return value;
+    if (type !== 'string' && type !== 'enum') return undefined;
+    return Array.isArray(value) ? value.map(toText).join(',') : toText(value);
+}
+
 export function renderNode(node: UINode, ctx: NodeContext): JSXElement {
     const { runtime, registry, scope } = ctx;
     const env = runtime.env;
     // A `{$}` still streaming in (`{}`, or a half-typed source) is not ready: an `if` hides the node, a `for` renders no rows yet.
     if (node.if !== undefined && !truthy(isExprValue(node.if) ? evaluateSource(node.if.$, scope, env) : false)) return null;
     const type = node.type;
-    const impl = typeof type === 'string' ? registry[type] : undefined;
+    const impl = typeof type === 'string' ? own(registry, type) : undefined;
     if (!impl) {
         if (__DEV__ && typeof type === 'string' && runtime.doc.status === 'done' && !warned.has(type)) {
             warned.add(type);
@@ -84,12 +98,17 @@ export function renderNode(node: UINode, ctx: NodeContext): JSXElement {
         return null;
     }
 
+    const def = own(runtime.catalog.components, type);
     const evaluated: Record<string, unknown> = {};
     const specProps = node.props;
     if (specProps && typeof specProps === 'object') {
         for (const k of Object.keys(specProps)) {
             if (k === 'children' || k === 'on' || k === 'model' || k === 'pending' || k === 'node' || k === 'key' || k === 'ref') continue;
-            evaluated[k] = resolveValue(specProps[k], scope, env);
+            const value = resolveValue(specProps[k], scope, env);
+            if (def && typeof value === 'object' && value !== null) {
+                const plain = plainProp(value, propSchema(def, k)?.type);
+                if (plain !== undefined) evaluated[k] = plain;
+            } else evaluated[k] = value;
         }
     }
 

@@ -12,6 +12,7 @@
 
 import { jsx, type JSXElement } from '@sigx/runtime-core';
 import type { UIComponentProps, UIRegistry } from '../app/registry.js';
+import { own } from '../utils/own.js';
 
 type Style = Record<string, string | number>;
 
@@ -26,8 +27,10 @@ const FLEX_JUSTIFY: Record<string, string> = { start: 'flex-start', center: 'cen
 function flex(p: UIComponentProps, extra: Style = {}): Style {
     const s: Style = { display: 'flex', flexDirection: p.direction === 'row' ? 'row' : 'column' };
     if (typeof p.gap === 'number') s.gap = `${p.gap}px`;
-    if (typeof p.align === 'string' && FLEX_ALIGN[p.align]) s.alignItems = FLEX_ALIGN[p.align]!;
-    if (typeof p.justify === 'string' && FLEX_JUSTIFY[p.justify]) s.justifyContent = FLEX_JUSTIFY[p.justify]!;
+    const align = typeof p.align === 'string' ? own(FLEX_ALIGN, p.align) : undefined;
+    if (align) s.alignItems = align;
+    const justify = typeof p.justify === 'string' ? own(FLEX_JUSTIFY, p.justify) : undefined;
+    if (justify) s.justifyContent = justify;
     if (p.wrap === true) s.flexWrap = 'wrap';
     if (typeof p.padding === 'number') s.padding = `${p.padding}px`;
     return { ...s, ...extra, ...styleOf(p.style) };
@@ -45,7 +48,7 @@ export const webComponents: Record<string, (p: UIComponentProps) => JSXElement> 
         const style: Style = { ...styleOf(p.style) };
         if (typeof p.color === 'string') style.color = p.color;
         if (typeof p.align === 'string') style.textAlign = p.align === 'end' ? 'right' : p.align === 'center' ? 'center' : 'left';
-        return jsx(TEXT_TAG[variant] ?? 'span', { class: classes('json-ui-text', `json-ui-text--${variant}`, p.class), style, ...press(p), children: str(p.text) });
+        return jsx(own(TEXT_TAG, variant) ?? 'span', { class: classes('json-ui-text', `json-ui-text--${variant}`, p.class), style, ...press(p), children: str(p.text) });
     },
 
     button: (p) =>

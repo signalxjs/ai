@@ -6,6 +6,27 @@ All notable changes to `@sigx/json-ui` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-23
+
+### Security
+
+Update if your app shows a spec it didn't write itself, such as one from a
+model. Every earlier version is affected.
+
+- A spec renders only components from your registry, and uses only actions,
+  helpers and computed values that exist by that name. Some other names were
+  accepted before.
+- The `http` step reaches only the own origin and the hosts in
+  `http.allowHosts`, however the address is written.
+- A prop your catalog declares as text reaches the component as text, also when
+  the spec gives an object. For a number or a boolean, and for a prop the catalog
+  doesn't declare, an object is left out.
+
+### Changed
+
+- `http` no longer follows redirects: the step fails. Give the final address.
+- `http` accepts the full address of the own origin without listing the host.
+
 ## [0.2.2] - 2026-12-23
 
 ### Changed

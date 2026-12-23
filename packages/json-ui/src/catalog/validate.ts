@@ -12,6 +12,7 @@
 import type { StandardSchemaV1 } from '../spec/standard-schema.js';
 import { ExprError, isLValueExpr, METHODS, parseCached, templateCached, type Expr } from '../expr/index.js';
 import { isExprValue, isPlainObject, type UIIssue, type UINode, type UISpec } from '../spec/types.js';
+import { own } from '../utils/own.js';
 import { propSchema, type PropSchema, type UICatalog } from './define-catalog.js';
 
 export type ValidateMode = 'streaming' | 'final';
@@ -90,7 +91,7 @@ class Validator {
         else if (type === undefined) {
             if (this.final) this.error([...path, 'type'], 'required');
         } else {
-            def = this.catalog.components[type];
+            def = own(this.catalog.components, type);
             if (!def && this.final) this.error([...path, 'type'], `unknown component "${type}"`);
         }
         if (value.id !== undefined && typeof value.id !== 'string') this.error([...path, 'id'], 'must be a string');
@@ -130,7 +131,7 @@ class Validator {
             if (!isPlainObject(value.on)) this.error([...path, 'on'], 'must be an object of event → steps');
             else
                 for (const event of Object.keys(value.on)) {
-                    if (def && this.final && !def.events?.[event]) this.warn([...path, 'on', event], `${type as string} has no "${event}" event`);
+                    if (def && this.final && !(def.events && own(def.events, event))) this.warn([...path, 'on', event], `${type as string} has no "${event}" event`);
                     const binding = value.on[event];
                     if (isPlainObject(binding) && !Array.isArray(binding)) {
                         if (binding.mode !== undefined && !RUN_MODES.includes(binding.mode as string)) this.error([...path, 'on', event, 'mode'], `must be one of ${RUN_MODES.join(', ')}`);
@@ -191,7 +192,10 @@ class Validator {
             case 'object':
             case 'style':
                 if (!isPlainObject(value)) this.error(path, schema.type === 'style' ? 'style must be an object, not a string' : 'must be an object');
-                else if (schema.props) for (const k of Object.keys(value)) if (schema.props[k]) this.prop(value[k], schema.props[k]!, [...path, k]);
+                else if (schema.props) for (const k of Object.keys(value)) {
+                    const inner = own(schema.props, k);
+                    if (inner) this.prop(value[k], inner, [...path, k]);
+                }
                 break;
             case 'array':
                 if (!Array.isArray(value)) this.error(path, 'must be an array');
@@ -235,11 +239,11 @@ class Validator {
         const visit = (e: Expr): void => {
             switch (e.k) {
                 case 'call':
-                    if (!this.catalog.helpers[e.name]) this.error(path, `unknown helper "${e.name}"`);
+                    if (!own(this.catalog.helpers, e.name)) this.error(path, `unknown helper "${e.name}"`);
                     e.args.forEach(visit);
                     break;
                 case 'mcall':
-                    if (!METHODS[e.method]) this.error(path, `unknown method ".${e.method}()" — use a helper`);
+                    if (!own(METHODS, e.method)) this.error(path, `unknown method ".${e.method}()" — use a helper`);
                     visit(e.obj);
                     e.args.forEach(visit);
                     break;
@@ -292,7 +296,7 @@ class Validator {
         const name = value.do;
         if (typeof name !== 'string') {
             if (name !== undefined || this.final) this.error([...path, 'do'], 'must be an action name');
-        } else if (this.final && !this.catalog.actions[name]) this.error([...path, 'do'], `unknown action "${name}"`);
+        } else if (this.final && !own(this.catalog.actions, name)) this.error([...path, 'do'], `unknown action "${name}"`);
         if (value.if !== undefined) this.exprValue(value.if, [...path, 'if'], true);
         if (value.else !== undefined) {
             if (value.if === undefined) this.warn([...path, 'else'], 'has no "if" to be the else of');
