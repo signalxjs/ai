@@ -6,6 +6,12 @@ follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- `AcpSessionUpdate` names the `notice`, `session_message`,
+  `session_message_chunk` and `subagent_update` updates the protocol added. Types
+  only: they still arrive as `ext` events.
+
 ## [0.2.1] - 2026-09-22
 
 ### Changed

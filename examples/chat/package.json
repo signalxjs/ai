@@ -10,7 +10,7 @@
         "typecheck": "tsc --noEmit"
     },
     "dependencies": {
-        "@anthropic-ai/sdk": "^0.125.0",
+        "@anthropic-ai/sdk": "^0.137.0",
         "@sigx/ai": "workspace:*",
         "@sigx/ai-anthropic": "workspace:*",
         "@sigx/ai-openai": "workspace:*",
@@ -23,16 +23,16 @@
         "@sigx/serialize": "catalog:",
         "@sigx/server": "catalog:",
         "@sigx/server-renderer": "catalog:",
-        "openai": "^7.15.0",
+        "openai": "^7.82.1",
         "sigx": "catalog:",
-        "zod": "^4.6.2"
+        "zod": "^4.6.7"
     },
     "devDependencies": {
         "@sigx/vite": "catalog:",
-        "@types/node": "^26.5.1",
+        "@types/node": "^26.6.12",
         "cross-env": "^10.1.0",
-        "typescript": "^7.0.2",
-        "vite": "^8.0.3",
-        "vitest": "^4.1.5"
+        "typescript": "^7.1.2",
+        "vite": "^8.4.5",
+        "vitest": "^4.1.12"
     }
 }

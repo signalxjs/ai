@@ -78,16 +78,16 @@
         "url": "https://github.com/signalxjs/ai/issues"
     },
     "devDependencies": {
-        "@modelcontextprotocol/sdk": "^1.30.0",
+        "@modelcontextprotocol/sdk": "^1.32.3",
         "@sigx/ai": "workspace:*",
         "@sigx/reactivity": "catalog:",
         "@sigx/runtime-core": "catalog:",
         "@sigx/runtime-dom": "catalog:",
         "@sigx/vite": "catalog:",
         "sigx": "catalog:",
-        "@types/node": "^26.5.1",
-        "typescript": "^7.0.2",
-        "vite": "^8.0.3"
+        "@types/node": "^26.6.12",
+        "typescript": "^7.1.2",
+        "vite": "^8.4.5"
     },
     "publishConfig": {
         "access": "public"

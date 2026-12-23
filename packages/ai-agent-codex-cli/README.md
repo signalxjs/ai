@@ -107,7 +107,7 @@ ws://…` through `webSocketStreams`), or an in-memory fake in tests.
 ## Types
 
 `src/schema.ts` is a hand-written subset of the v2 protocol, checked against
-the generated types of Codex CLI 0.153.4 (`@pwrdrvr/codex-app-server-protocol`,
+the generated types of Codex CLI 0.174.0 (`@pwrdrvr/codex-app-server-protocol`,
 a devDependency). `pnpm --filter @sigx/ai-agent-codex-cli codex:generate` regenerates
 the full types into `generated/` with the Codex CLI you have installed
 (`codex app-server generate-ts --experimental`), for diffing.
