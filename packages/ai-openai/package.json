@@ -48,10 +48,10 @@
     "devDependencies": {
         "@sigx/ai": "workspace:*",
         "@sigx/vite": "catalog:",
-        "@types/node": "^26.5.1",
-        "openai": "^7.15.0",
-        "typescript": "^7.0.2",
-        "vite": "^8.0.3"
+        "@types/node": "^26.6.12",
+        "openai": "^7.82.1",
+        "typescript": "^7.1.2",
+        "vite": "^8.4.5"
     },
     "publishConfig": {
         "access": "public"

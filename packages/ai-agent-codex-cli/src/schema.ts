@@ -1,6 +1,6 @@
 /**
  * The subset of the `codex app-server` v2 protocol this adapter speaks —
- * hand-written from the generated types of Codex CLI 0.153.4
+ * hand-written from the generated types of Codex CLI 0.174.0
  * (`codex app-server generate-ts --experimental`; published as
  * `@pwrdrvr/codex-app-server-protocol`, a devDependency that
  * `__tests__/schema.test-d.ts` checks these shapes against). Nothing here
@@ -375,7 +375,7 @@ export interface FileChangePatchUpdatedNotification {
 export type CommandExecutionApprovalDecision = 'accept' | 'acceptForSession' | 'decline' | 'cancel' | { readonly [variant: string]: unknown };
 
 export interface CommandExecutionRequestApprovalParams {
-    readonly kind?: 'command' | 'writeStdin';
+    readonly kind?: 'command' | 'humanCommand' | 'writeStdin';
     readonly threadId: string;
     readonly turnId: string;
     readonly itemId: string;

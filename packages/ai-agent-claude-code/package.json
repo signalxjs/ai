@@ -50,13 +50,13 @@
         "@sigx/ai-agent-node": "workspace:^"
     },
     "devDependencies": {
-        "@anthropic-ai/claude-agent-sdk": "0.3.270",
+        "@anthropic-ai/claude-agent-sdk": "0.3.357",
         "@sigx/ai": "workspace:*",
         "@sigx/ai-agent": "workspace:*",
         "@sigx/vite": "catalog:",
-        "@types/node": "^26.5.1",
-        "typescript": "^7.0.2",
-        "vite": "^8.0.3"
+        "@types/node": "^26.6.12",
+        "typescript": "^7.1.2",
+        "vite": "^8.4.5"
     },
     "publishConfig": {
         "access": "public"
