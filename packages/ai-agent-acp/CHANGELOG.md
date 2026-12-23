@@ -6,6 +6,8 @@ follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-23
+
 ### Changed
 
 - `AcpSessionUpdate` names the `notice`, `session_message`,

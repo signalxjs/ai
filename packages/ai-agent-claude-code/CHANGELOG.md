@@ -6,6 +6,8 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-23
+
 ### Fixed
 
 - `configure({ model })` between turns no longer opens an implicit turn that
