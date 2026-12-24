@@ -6,6 +6,13 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-24
+
+### Security
+
+- A "yes, for the session" covers exactly what was asked. For an MCP tool and
+  some built-in tools, it covered every later use.
+
 ### Changed
 
 - The `permissionKey` of an MCP tool, and of a built-in tool that is no file, web

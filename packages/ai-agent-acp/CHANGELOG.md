@@ -6,6 +6,17 @@ follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-24
+
+### Security
+
+- A policy now sees every file that a permission request names, also those
+  outside the agent's own input.
+- `fs` and `terminal` check where a path really leads, so a link can't take the
+  agent out of the session's directories.
+- A "yes, for the session" covers exactly what was asked. For a terminal, it
+  covered every later use of the same program.
+
 ### Changed
 
 - The `permissionKey` of a permission request names all files of the call, or,

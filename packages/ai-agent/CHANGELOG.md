@@ -6,6 +6,15 @@ follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-24
+
+### Security
+
+- `denyOutside` could miss a file that an agent wanted to touch, so a policy
+  that allows edits inside a folder could also allow one outside it. It now sees
+  all files that a request names, and asks when none is named. Update the agent
+  adapters together with this package.
+
 ### Changed
 
 - `denyOutside` answers `'ask'` for an agent's file tool (category `read`,

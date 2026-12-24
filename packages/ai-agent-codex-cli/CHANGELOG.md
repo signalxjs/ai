@@ -6,6 +6,14 @@ follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-24
+
+### Security
+
+- A policy now sees the files of a file change.
+- A "yes, for the session" covers exactly what was asked. For a file change, it
+  covered every later one.
+
 ### Changed
 
 - The `permissionKey` of a file change names its files (it was `apply_patch` for

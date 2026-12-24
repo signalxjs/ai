@@ -6,6 +6,15 @@ follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-24
+
+### Security
+
+- A policy now sees every file that a write plans, and where a path really
+  leads.
+- A "yes, for the session" covers exactly what was asked. For an MCP tool, it
+  covered every later use, and Copilot could remember more on its own.
+
 ### Changed
 
 - The `permissionKey` of a `write` or `read` that names several files has all of
