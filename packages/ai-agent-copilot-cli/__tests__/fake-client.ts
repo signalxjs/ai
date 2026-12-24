@@ -6,7 +6,7 @@
  * client tools through their SDK handlers (`ctx.callTool`).
  */
 
-import type { GetAuthStatusResponse, ModelInfo, PermissionRequest, PermissionRequestResult, ResumeSessionConfig, SessionConfig, SessionEvent, SessionListFilter, SessionMetadata, ToolResultObject } from '@github/copilot-sdk';
+import type { GetAuthStatusResponse, ModelInfo, PermissionMode, PermissionRequest, PermissionRequestResult, ResumeSessionConfig, SessionConfig, SessionEvent, SessionListFilter, SessionMetadata, ToolResultObject } from '@github/copilot-sdk';
 import type { CopilotClientLike, CopilotSessionLike, UserInputHandler } from '../src/options';
 
 type EventOf<T extends SessionEvent['type']> = Extract<SessionEvent, { type: T }>;
@@ -58,6 +58,12 @@ export interface FakeClientOptions {
     readonly failCreate?: Error;
     /** `send()` fails with this. */
     readonly failSend?: Error;
+    /** The permission mode a resumed session was left in. Default `manual`. */
+    readonly savedMode?: PermissionMode;
+    /** `setMode()` leaves the session in this mode, or fails with this error. */
+    readonly setMode?: PermissionMode | Error;
+    /** An SDK without `rpc.permissions.setMode`. */
+    readonly oldSdk?: boolean;
     /** Emit `session.start` during `createSession` (before it resolves). Default true. */
     readonly startEvent?: boolean;
 }
@@ -69,6 +75,7 @@ export interface FakeSession extends CopilotSessionLike {
     readonly aborts: number;
     readonly setModels: { model: string; options: unknown }[];
     readonly disconnects: number;
+    readonly mode: PermissionMode;
     readonly model: string;
     /** Deliver an event from outside a program (a model change, a shutdown, …). */
     emit<T extends SessionEvent['type']>(type: T, data: DataOf<T>): void;
@@ -102,6 +109,12 @@ export function fakeClient(program: TurnProgram, options: FakeClientOptions = {}
         let model = config.model ?? options.defaultModel ?? 'gpt-5';
         let turns = 0;
         let active: { controller: AbortController; abortRequested: () => void; idle: boolean } | undefined;
+        let mode: PermissionMode = (resumed ? options.savedMode : undefined) ?? 'manual';
+        const changeMode = (next: PermissionMode) => {
+            const previousMode = mode;
+            mode = next;
+            if (next !== previousMode) emit('session.permissions_changed', { mode: next, previousMode });
+        };
         const counters = { aborts: 0, disconnects: 0 };
         const envelope = <T extends SessionEvent['type']>(type: T, data: DataOf<T>, extra: { agentId?: string } = {}): SessionEvent =>
             ({ id: nextId('ev'), parentId: null, timestamp: new Date().toISOString(), type, data, ...extra }) as unknown as SessionEvent;
@@ -151,6 +164,7 @@ export function fakeClient(program: TurnProgram, options: FakeClientOptions = {}
                     turnEmit('assistant.reasoning', { reasoningId, content: text });
                 },
                 ask: async (request) => {
+                    if (mode === 'allow-all') return { kind: 'approve-once' };
                     turnEmit('permission.requested', { requestId: nextId('perm'), permissionRequest: request } as DataOf<'permission.requested'>);
                     const handler = config.onPermissionRequest;
                     if (!handler) return { kind: 'user-not-available' };
@@ -230,6 +244,20 @@ export function fakeClient(program: TurnProgram, options: FakeClientOptions = {}
             resumed,
             sends,
             setModels,
+            get mode() {
+                return mode;
+            },
+            rpc: {
+                permissions: (options.oldSdk
+                    ? {}
+                    : {
+                          async setMode() {
+                              if (options.setMode instanceof Error) throw options.setMode;
+                              changeMode(options.setMode ?? 'manual');
+                              return { success: mode === 'manual', mode };
+                          }
+                      }) as FakeSession['rpc']['permissions']
+            },
             get aborts() {
                 return counters.aborts;
             },
@@ -239,7 +267,10 @@ export function fakeClient(program: TurnProgram, options: FakeClientOptions = {}
             get model() {
                 return model;
             },
-            emit: (type, data) => emit(type, data),
+            emit: (type, data) => {
+                if (type === 'session.permissions_changed') mode = (data as DataOf<'session.permissions_changed'>).mode ?? mode;
+                emit(type, data);
+            },
             async send(o) {
                 if (options.failSend) throw options.failSend;
                 sends.push(o.prompt);
