@@ -51,8 +51,10 @@ await agent.dispose();                             // kills the agent process tr
   and handed to the agent in `session/new`. An agent that cannot take HTTP MCP
   servers refuses tools loudly rather than dropping them.
 - **Permissions.** `session/request_permission` runs through the session
-  policy (`resolveRequest`): an `allow` picks `allow_once` / `allow_always`
-  (session-scoped grants pick `allow_always`), a deny picks `reject_once`, a
+  policy (`resolveRequest`): an `allow` picks `allow_once` — also one
+  for the session, which the session itself remembers, for exactly what was
+  asked; what an agent makes of `allow_always` may be wider, so that is picked
+  only when nothing else says yes — a deny picks `reject_once`, a
   cancelled turn answers `cancelled`. A headless session with no policy denies.
 - **Coding events.** Tool calls carry the ACP `kind` as their `category`;
   `diff` content becomes `coding.diff`, plans become `coding.plan`, usage
@@ -85,7 +87,8 @@ const agent = acp({ ...cursor(), fs: { read: true, write: true }, terminal: true
 2. The session policy is asked like for any tool: `fs/read_text_file`
    (`category: 'read'`), `fs/write_text_file` (`edit`), `terminal/create`
    (`execute`), all `source: 'client'`. The `permissionKey` names the target
-   (`fs/read_text_file:<absolute path>`, `terminal/create:<command>`), so a
+   (`fs/read_text_file:<absolute path>`, `terminal/create:` with the command,
+   its arguments, folder and environment), so a
    session-scoped "allow" grants that file or command — never the whole fence.
    Terminals run through
    `spawnAgentProcess` (allowlisted environment, never a shell) with a bounded

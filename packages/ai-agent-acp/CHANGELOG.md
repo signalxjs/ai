@@ -8,13 +8,19 @@ follow [SemVer](https://semver.org/).
 
 ### Changed
 
-- The `permissionKey` of a permission request names everything the call names:
-  the command and all its files, or the whole input when it has neither. A
-  "yes, for the session" covers just that, so users can see more questions than
-  before.
+- The `permissionKey` of a permission request names all files of the call, or,
+  for a command and for a call without files, its whole input. For
+  `terminal/create` it is the command with its arguments, folder and
+  environment. A "yes, for the session" covers just that, so users can see more
+  questions than before.
+- An allow selects `allow_once`, also for the session: the session remembers it,
+  and the agent asks again. `allow_always` is only selected when the agent
+  offers no other way to say yes.
 
 ### Fixed
 
+- The question for `terminal/create` shows the environment variables the agent
+  wants to set (`input.env`).
 - A policy sees every file a permission request names: all `locations` and the
   paths of its diffs are in the request's `input`, beside the agent's own
   fields. What the request leaves out is taken from the tool call announced

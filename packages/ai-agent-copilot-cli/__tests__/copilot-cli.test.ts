@@ -166,7 +166,7 @@ describe('@sigx/ai-agent-copilot-cli', () => {
             expect(events.find((e): e is Extract<AgentEvent, { type: 'request-resolved' }> => e.type === 'request-resolved')).toMatchObject({ outcome: 'deny' });
         });
 
-        it('asks the policy itself when the runtime skipped the ask, and a session grant is offered as approve-for-session', async () => {
+        it('asks the policy itself when the runtime skipped the ask, and a session grant stays with the session', async () => {
             const asked: unknown[] = [];
             const { session, fake } = await open(
                 async (ctx) => {
@@ -182,7 +182,7 @@ describe('@sigx/ai-agent-copilot-cli', () => {
             // The policy answered both without a client, so only the resolutions show.
             const resolved = events.filter((e): e is Extract<AgentEvent, { type: 'request-resolved' }> => e.type === 'request-resolved');
             expect(resolved.map((r) => [r.outcome, r.scope, r.by])).toEqual([['allow', 'session', 'policy'], ['allow', 'session', 'policy']]);
-            expect(asked).toEqual([{ kind: 'approve-for-session' }]);
+            expect(asked).toEqual([{ kind: 'approve-once' }]);
             const call = events.find((e): e is Extract<AgentEvent, { type: 'tool-call' }> => e.type === 'tool-call' && e.name === 'echo')!;
             expect(updates(events, call.callId)).toEqual(['pending', 'in_progress', 'completed']);
             expect(fake.sessions[0]!.config.tools!.map((t) => t.name)).toEqual(['echo']);
@@ -224,11 +224,25 @@ describe('@sigx/ai-agent-copilot-cli', () => {
             expect(toPolicyRequest({ kind: 'write', fileName: 'a.ts', diff: '+1', intention: 'edit', canOfferSessionApproval: false })).toMatchObject({ toolName: 'write', category: 'edit', permissionKey: 'write:a.ts', input: { path: 'a.ts', diff: '+1' } });
             expect(toPolicyRequest({ kind: 'read', path: '/etc/hosts', intention: 'look' })).toMatchObject({ toolName: 'read', category: 'read', permissionKey: 'read:/etc/hosts' });
             expect(toPolicyRequest({ kind: 'url', url: 'https://x.y', intention: 'fetch' })).toMatchObject({ toolName: 'fetch', category: 'fetch', permissionKey: 'fetch:https://x.y' });
-            expect(toPolicyRequest({ kind: 'mcp', serverName: 'gh', toolName: 'issues', toolTitle: 'List issues', readOnly: true, args: { q: 1 } })).toMatchObject({ toolName: 'gh/issues', source: 'mcp', annotations: { readOnly: true }, input: { q: 1 }, permissionKey: 'mcp:gh/issues' });
+            expect(toPolicyRequest({ kind: 'mcp', serverName: 'gh', toolName: 'issues', toolTitle: 'List issues', readOnly: true, args: { q: 1 } })).toMatchObject({ toolName: 'gh/issues', source: 'mcp', annotations: { readOnly: true }, input: { q: 1 }, permissionKey: 'mcp:gh/issues:{"q":1}' });
             expect(toPolicyRequest({ kind: 'custom-tool', toolName: 'echo', toolDescription: 'Echoes.', args: {} })).toMatchObject({ toolName: 'echo', source: 'client', permissionKey: 'tool:echo' });
-            expect(toPolicyRequest({ kind: 'memory', fact: 'likes tabs' })).toMatchObject({ toolName: 'memory', category: 'other', permissionKey: 'memory' });
+            expect(toPolicyRequest({ kind: 'memory', fact: 'likes tabs' })).toMatchObject({ toolName: 'memory', category: 'other', permissionKey: 'memory:{"fact":"likes tabs"}' });
             expect(toPolicyRequest({ kind: 'hook', toolName: 'lint', hookMessage: 'run lint' })).toMatchObject({ toolName: 'lint', category: 'other', message: 'run lint' });
             expect(toPolicyRequest({ kind: 'factory' } as never)).toMatchObject({ toolName: 'factory', category: 'other' });
+        });
+
+        it('a grant for one call does not cover the same tool with another input, or outside the sandbox', () => {
+            const key = (request: object) => toPolicyRequest(request as never).permissionKey;
+            const mcp = { kind: 'mcp', serverName: 'gh', toolName: 'merge', toolTitle: 'Merge', readOnly: false };
+            expect(key({ ...mcp, args: { n: 1 } })).not.toBe(key({ ...mcp, args: { n: 2 } }));
+            expect(key({ kind: 'memory', fact: 'a' })).not.toBe(key({ kind: 'memory', fact: 'b' }));
+            expect(key({ kind: 'hook', toolName: 'lint', toolArgs: { a: 1 } })).not.toBe(key({ kind: 'hook', toolName: 'lint', toolArgs: { a: 2 } }));
+            expect(key({ kind: 'extension-management', operation: 'add', toolCallId: '1' })).toBe(key({ kind: 'extension-management', operation: 'add', toolCallId: '2' }));
+            expect(key({ kind: 'extension-management', operation: 'add' })).not.toBe(key({ kind: 'extension-management', operation: 'remove' }));
+            const shell = { kind: 'shell', fullCommandText: 'ls', intention: 'list', commands: [], possiblePaths: [], possibleUrls: [], hasWriteFileRedirection: false, canOfferSessionApproval: true };
+            expect(key(shell)).toBe('shell:ls');
+            expect(key({ ...shell, requestSandboxBypass: true })).toBe('shell:ls (outside the sandbox)');
+            expect(toPolicyRequest({ ...shell, requestSandboxBypass: true } as never).input).toMatchObject({ command: 'ls', sandboxBypass: true });
         });
 
         it('a write names every file it plans, a read the file it resolves to', () => {
@@ -256,10 +270,9 @@ describe('@sigx/ai-agent-copilot-cli', () => {
             }
         });
 
-        it('turns decisions into Copilot’s: once, for the session (only when offered), reject with feedback, cancel', () => {
+        it('turns decisions into Copilot’s: once (also for the session), reject with feedback, cancel', () => {
             expect(toCopilotDecision({ type: 'permission', outcome: 'allow', scope: 'once' })).toEqual({ kind: 'approve-once' });
-            expect(toCopilotDecision({ type: 'permission', outcome: 'allow', scope: 'session' })).toEqual({ kind: 'approve-for-session' });
-            expect(toCopilotDecision({ type: 'permission', outcome: 'allow', scope: 'session' }, false)).toEqual({ kind: 'approve-once' });
+            expect(toCopilotDecision({ type: 'permission', outcome: 'allow', scope: 'session' })).toEqual({ kind: 'approve-once' });
             expect(toCopilotDecision({ type: 'permission', outcome: 'deny', scope: 'once', message: 'no' })).toEqual({ kind: 'reject', feedback: 'no' });
             expect(toCopilotDecision({ type: 'cancel' })).toMatchObject({ kind: 'reject' });
         });

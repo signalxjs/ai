@@ -214,15 +214,15 @@ describe('acp(): sessions and turns', () => {
         for await (const e of turn) {
             seen.push(e);
             if (e.type === 'request') {
-                expect(e).toMatchObject({ kind: 'permission', toolName: e.callId === 'c3' ? 'rm' : 'shell', permissionKey: e.callId === 'c3' ? 'rm:/repo/a' : 'shell:["npm test"]', options: expect.arrayContaining([{ id: 'a1', label: 'Allow once', description: 'allow_once' }]) });
+                expect(e).toMatchObject({ kind: 'permission', toolName: e.callId === 'c3' ? 'rm' : 'shell', permissionKey: e.callId === 'c3' ? 'rm:/repo/a' : 'shell:{"command":"npm test"}', options: expect.arrayContaining([{ id: 'a1', label: 'Allow once', description: 'allow_once' }]) });
                 if (e.callId === 'c1') await session.respond(e.requestId, { type: 'permission', outcome: 'allow', scope: 'session' });
                 else if (e.callId === 'c3') await session.respond(e.requestId, { type: 'permission', outcome: 'deny', scope: 'once' });
             }
         }
         // c2 was granted from the session grant made on c1 (the same command): no request.
         expect(seen.filter((e) => e.type === 'request').map((e) => (e as Extract<AgentEvent, { type: 'request' }>).callId)).toEqual(['c1', 'c3']);
-        // The grant is session-scoped, so its reuse on c2 also picks `allow_always`.
-        expect(outcomes).toEqual([{ outcome: 'selected', optionId: 'aa' }, { outcome: 'selected', optionId: 'aa' }, { outcome: 'selected', optionId: 'r1' }]);
+        // The grant is ours to remember: the agent hears `allow_once` both times.
+        expect(outcomes).toEqual([{ outcome: 'selected', optionId: 'a1' }, { outcome: 'selected', optionId: 'a1' }, { outcome: 'selected', optionId: 'r1' }]);
         expect(seen.filter((e) => e.type === 'request-resolved').map((e) => (e as Extract<AgentEvent, { type: 'request-resolved' }>).by)).toEqual(['client', 'policy', 'client']);
 
         // Headless: the policy denies → the reject option; with no reject option offered → `cancelled`.
@@ -277,8 +277,8 @@ describe('acp(): sessions and turns', () => {
         expect(key('edit', { locations: [{ path: '/repo/a' }] })).toBe('edit:/repo/a');
         expect(key('edit', { locations: [{ path: '/repo/a' }, { path: '/repo/b' }] })).toBe('edit:["/repo/a","/repo/b"]');
         expect(key('edit', { rawInput: { path: 'C:\\\\repo\\\\a' } })).toBe('edit:C:\\\\repo\\\\a');
-        expect(key('sh', { rawInput: { command: 'ls', cwd: '/repo' } })).toBe('sh:["ls","/repo"]');
-        expect(key('sh', { rawInput: { command: ['ls', '-l'] } })).toBe('sh:[["ls","-l"]]');
+        expect(key('sh', { rawInput: { command: 'ls', cwd: '/repo' } })).toBe('sh:{"command":"ls","cwd":"/repo"}');
+        expect(key('git', { rawInput: { command: 'git', args: ['log'] } })).not.toBe(key('git', { rawInput: { command: 'git', args: ['push'] } }));
         expect(key('fetch', { rawInput: { q: 1 } })).toBe('fetch:{"q":1}');
         expect(key('noop', {})).toBe('noop');
         // A command never reads as a file of the same name.
@@ -686,6 +686,44 @@ describe('acp(): sessions and turns', () => {
         expect(ext).toEqual(['terminal', 'terminal-exit']);
         expect(events.find((e) => e.type === 'request-resolved')).toMatchObject({ outcome: 'allow' });
     }, 20_000);
+
+    it('a terminal asks with its environment, and a session grant covers that very command only', async () => {
+        const seen: PolicyRequest[] = [];
+        const { agent } = connect(
+            {
+                onPrompt: async (api) => {
+                    const run = (args: string[], env?: { name: string; value: string }[]) => api.request('terminal/create', { command: process.execPath, args, ...(env ? { env } : {}) });
+                    await run(['-e', '1']);
+                    await run(['-e', '1']);
+                    await run(['-e', '2']);
+                    await run(['-e', '1'], [{ name: 'MODE', value: 'x' }]);
+                    return { stopReason: 'end_turn' };
+                }
+            },
+            { terminal: true }
+        );
+        const session = await agent.session({ cwd: process.cwd(), interactive: false, policy: (r) => (seen.push(r), { type: 'permission', outcome: 'allow', scope: 'session' }) });
+        await drain(session.prompt('run'));
+        const base = { command: process.execPath, cwd: process.cwd() };
+        // The second one was answered by the grant.
+        expect(seen.map((r) => r.input)).toEqual([
+            { ...base, args: ['-e', '1'] },
+            { ...base, args: ['-e', '2'] },
+            { ...base, args: ['-e', '1'], env: { MODE: 'x' } }
+        ]);
+    });
+
+    it('an agent that only offers allow_always still gets a yes', async () => {
+        let outcome: unknown;
+        const { agent } = connect({
+            onPrompt: async (api) => {
+                outcome = await api.permission({ toolCall: { toolCallId: 'c', title: 'X' }, options: [{ optionId: 'aa', name: 'Always', kind: 'allow_always' }] });
+                return { stopReason: 'end_turn' };
+            }
+        });
+        await drain((await agent.session({ cwd, policy: allowAll })).prompt('go'));
+        expect(outcome).toEqual({ outcome: 'selected', optionId: 'aa' });
+    });
 
     it('a peer that closes under a session reports process_exited', async () => {
         const { agent, fake } = connect({ onPrompt: async () => ({ stopReason: 'end_turn' }) });

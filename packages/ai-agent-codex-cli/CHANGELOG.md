@@ -10,10 +10,16 @@ follow [SemVer](https://semver.org/).
 
 - The `permissionKey` of a file change names its files (it was `apply_patch` for
   every change), so a "yes, for the session" covers just those and users can see
-  more questions than before. A change that names no file has no key.
+  more questions than before. A change that names no file has no key. The key
+  of a command includes its folder and what else is asked for.
+- An allow is always sent as `accept`, never as `acceptForSession`: the session
+  remembers it, and Codex asks again. `toCodexDecision` no longer takes the
+  available decisions.
 
 ### Fixed
 
+- The question for a command shows the network access or the additional
+  permissions it is about (`input.network`, `input.additionalPermissions`).
 - A policy sees the files of a file change: `input.paths` has the paths of the
   item, both the old and the new one for a move.
 

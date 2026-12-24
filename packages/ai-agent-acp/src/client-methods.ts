@@ -164,19 +164,20 @@ export function registerClientMethods(peer: JsonRpcPeer, options: ClientMethodOp
             ACP_METHODS.terminalCreate,
             withSession(options, async (runtime, params) => {
                 const { absolute: cwd } = await fenceReal(runtime, params.cwd ?? runtime.cwd);
+                // The agent picks the environment, and a variable can decide what runs: it is part of the question.
+                const env = params.env?.length ? Object.fromEntries(params.env.map((v) => [v.name, v.value])) : undefined;
+                const args = params.args ?? [];
                 await guard(runtime, {
                     kind: 'permission',
                     toolName: 'terminal/create',
-                    input: { command: params.command, args: params.args ?? [], cwd },
+                    input: { command: params.command, args, cwd, ...(env ? { env } : {}) },
                     category: 'execute',
                     source: 'client',
-                    permissionKey: `terminal/create:${params.command}`
+                    permissionKey: `terminal/create:${JSON.stringify([params.command, args, cwd, ...(env ? [env] : [])])}`
                 });
                 await fenceReal(runtime, cwd);
                 const exe = await resolveExecutable(params.command, { cwd });
-                const extra: Record<string, string> = {};
-                for (const v of params.env ?? []) extra[v.name] = v.value;
-                const proc = spawnAgentProcess({ command: exe.command, args: [...exe.args, ...(params.args ?? [])], cwd, env: { ...buildChildEnv({ extra: { ...exe.env, ...extra } }) }, kind: exe.kind, inheritEnv: false });
+                const proc = spawnAgentProcess({ command: exe.command, args: [...exe.args, ...(params.args ?? [])], cwd, env: { ...buildChildEnv({ extra: { ...exe.env, ...env } }) }, kind: exe.kind, inheritEnv: false });
                 const terminalId = `term_${++terminalSeq}`;
                 const limit = params.outputByteLimit ?? 1_048_576;
                 const state: TerminalState = { process: proc, output: '', truncated: false };

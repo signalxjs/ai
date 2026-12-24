@@ -6,6 +6,13 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The `permissionKey` of an MCP tool, and of a built-in tool that is no file, web
+  or search tool, has the whole input, and for MCP tools the server. That of a
+  command includes how it is run. A "yes, for the session" covers just that, so
+  users can see more questions than before.
+
 ## [0.2.3] - 2026-12-23
 
 ### Changed

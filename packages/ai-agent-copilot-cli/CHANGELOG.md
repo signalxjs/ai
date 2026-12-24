@@ -9,10 +9,16 @@ follow [SemVer](https://semver.org/).
 ### Changed
 
 - The `permissionKey` of a `write` or `read` that names several files has all of
-  them, so a "yes, for the session" covers just those.
+  them, and that of an MCP tool, a hook or a memory its whole input. A "yes, for
+  the session" covers just that, so users can see more questions than before.
+- An allow is always sent as `approve-once`, never as `approve-for-session`: the
+  session remembers it, and Copilot asks again. `toCopilotDecision` takes only
+  the decision.
 
 ### Fixed
 
+- A request to run outside the sandbox says so (`input.sandboxBypass`) and is a
+  question of its own.
 - A policy sees every file a `write` plans, and the file a `read` or `write`
   resolves to, in `input.paths`.
 

@@ -2,9 +2,8 @@
  * `onPermissionRequest` / `onUserInputRequest` ↔ the policy. Every question
  * the runtime asks goes through the running turn's `resolve` (policy →
  * session grant → the client → timeout) and comes back as one of Copilot's
- * decisions. Grants stay in the session's memory: the runtime is told
- * `approve-once` or `approve-for-session`, never anything that persists to
- * its settings.
+ * decisions. Grants stay in the session's memory: the runtime only ever hears
+ * `approve-once`, so it remembers nothing on its own.
  *
  * The runtime asks for OUR client tools too (`kind: 'custom-tool'`): that is
  * where they get their permission, so the tool handler runs without asking
@@ -55,6 +54,16 @@ const keyOf = (tool: string, paths: readonly string[]) => `${tool}:${paths.lengt
 
 /** The policy request for one of Copilot's permission asks. `name` translates the real paths the runtime reports (`pathNamer`). */
 export function toPolicyRequest(request: PermissionRequest, name: (path: string) => string = (path) => path): PolicyRequest {
+    const asked = requestOf(request, name);
+    // Running outside the sandbox is a question of its own, also for a command that was allowed before.
+    if (!('requestSandboxBypass' in request) || !request.requestSandboxBypass) return asked;
+    return { ...asked, input: { ...(asked.input as object), sandboxBypass: true }, permissionKey: `${asked.permissionKey} (outside the sandbox)` };
+}
+
+/** `tool:` and the whole input, for asks where every field can change what a yes means. */
+const exactKey = (tool: string, input: unknown) => (input === undefined ? tool : `${tool}:${JSON.stringify(input)}`);
+
+function requestOf(request: PermissionRequest, name: (path: string) => string): PolicyRequest {
     const callId = request.toolCallId !== undefined ? { callId: request.toolCallId } : {};
     switch (request.kind) {
         case 'shell':
@@ -111,26 +120,31 @@ export function toPolicyRequest(request: PermissionRequest, name: (path: string)
                 annotations: { readOnly: request.readOnly },
                 source: 'mcp',
                 message: request.toolTitle,
-                permissionKey: `mcp:${request.serverName}/${request.toolName}`
+                permissionKey: exactKey(`mcp:${request.serverName}/${request.toolName}`, request.args)
             };
         case 'custom-tool':
             return { kind: 'permission', ...callId, toolName: request.toolName, input: request.args, source: 'client', message: request.toolDescription, permissionKey: `tool:${request.toolName}` };
-        case 'memory':
-            return { kind: 'permission', ...callId, toolName: 'memory', input: { fact: request.fact, ...(request.action ? { action: request.action } : {}) }, category: 'other', source: 'native', ...(request.reason ? { message: request.reason } : {}), permissionKey: 'memory' };
+        case 'memory': {
+            const input = { fact: request.fact, ...(request.action ? { action: request.action } : {}) };
+            return { kind: 'permission', ...callId, toolName: 'memory', input, category: 'other', source: 'native', ...(request.reason ? { message: request.reason } : {}), permissionKey: exactKey('memory', input) };
+        }
         case 'hook':
-            return { kind: 'permission', ...callId, toolName: request.toolName, input: request.toolArgs, category: 'other', source: 'native', ...(request.hookMessage ? { message: request.hookMessage } : {}), permissionKey: `hook:${request.toolName}` };
+            return { kind: 'permission', ...callId, toolName: request.toolName, input: request.toolArgs, category: 'other', source: 'native', ...(request.hookMessage ? { message: request.hookMessage } : {}), permissionKey: exactKey(`hook:${request.toolName}`, request.toolArgs) };
         default: {
             const other = request as { kind: string; toolCallId?: string };
-            return { kind: 'permission', ...callId, toolName: other.kind, input: request, category: 'other', source: 'native', permissionKey: other.kind };
+            const { toolCallId: _id, ...what } = other;
+            return { kind: 'permission', ...callId, toolName: other.kind, input: request, category: 'other', source: 'native', permissionKey: exactKey(other.kind, what) };
         }
     }
 }
 
-/** A decision as the runtime wants it. Only a per-session allow becomes a session approval; everything else is one-off. */
-export function toCopilotDecision(decision: Decision, canOfferSessionApproval = true): PermissionRequestResult {
-    if (decision.type === 'permission' && decision.outcome === 'allow') {
-        return decision.scope === 'session' && canOfferSessionApproval ? { kind: 'approve-for-session' } : { kind: 'approve-once' };
-    }
+/**
+ * A decision as the runtime wants it. An allow is always `approve-once`: the
+ * session's own grants remember it, for exactly what was asked. Copilot's
+ * session approvals cover more (every use of a command, all writes).
+ */
+export function toCopilotDecision(decision: Decision): PermissionRequestResult {
+    if (decision.type === 'permission' && decision.outcome === 'allow') return { kind: 'approve-once' };
     if (decision.type === 'permission') return { kind: 'reject', ...(decision.message !== undefined ? { feedback: decision.message } : {}) };
     return { kind: 'reject', feedback: 'The turn was cancelled.' };
 }
@@ -150,8 +164,7 @@ export function createPermissionHandler(current: () => PermissionTarget | undefi
         if (!(d.type === 'permission' && d.outcome === 'allow') && request.toolCallId !== undefined) {
             target.markDenied(request.toolCallId, d.type === 'permission' ? (d.message ?? `"${policy.toolName}" was denied by policy.`) : 'The turn was cancelled.');
         }
-        const canOfferSession = 'canOfferSessionApproval' in request ? request.canOfferSessionApproval : true;
-        return toCopilotDecision(d, canOfferSession);
+        return toCopilotDecision(d);
     };
 }
 

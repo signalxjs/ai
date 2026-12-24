@@ -8,7 +8,6 @@
 import type { JsonSchema } from '@sigx/ai';
 import type { Decision, PolicyRequest, Resolved } from '@sigx/ai-agent';
 import type {
-    CommandExecutionApprovalDecision,
     CommandExecutionRequestApprovalParams,
     CommandExecutionRequestApprovalResponse,
     FileChangeRequestApprovalParams,
@@ -21,27 +20,35 @@ import type {
 
 export type Resolve = (request: PolicyRequest) => Promise<Resolved>;
 
-/** `accept` / `acceptForSession` (when offered) / `decline` / `cancel`. */
-export function toCodexDecision(decision: Decision, available?: readonly CommandExecutionApprovalDecision[] | null): 'accept' | 'acceptForSession' | 'decline' | 'cancel' {
+/**
+ * `accept` / `decline` / `cancel`. Never `acceptForSession`: the session's own
+ * grants remember an answer, for exactly what was asked, and Codex asks again.
+ */
+export function toCodexDecision(decision: Decision): 'accept' | 'decline' | 'cancel' {
     if (decision.type === 'cancel') return 'cancel';
-    if (decision.type !== 'permission' || decision.outcome === 'deny') return 'decline';
-    if (decision.scope === 'session' && (!available || available.includes('acceptForSession'))) return 'acceptForSession';
-    return 'accept';
+    return decision.type === 'permission' && decision.outcome === 'allow' ? 'accept' : 'decline';
 }
 
 export async function approveCommand(params: CommandExecutionRequestApprovalParams, resolve: Resolve): Promise<CommandExecutionRequestApprovalResponse> {
     const command = params.command ?? '';
+    // Everything beside the command that changes what a yes means.
+    const rest = {
+        ...(params.cwd ? { cwd: params.cwd } : {}),
+        ...(params.kind === 'writeStdin' ? { stdin: true } : {}),
+        ...(params.networkApprovalContext ? { network: params.networkApprovalContext } : {}),
+        ...(params.additionalPermissions ? { additionalPermissions: params.additionalPermissions } : {})
+    };
     const resolved = await resolve({
         kind: 'permission',
         callId: params.itemId,
         toolName: 'shell',
-        input: { command, ...(params.cwd ? { cwd: params.cwd } : {}), ...(params.kind === 'writeStdin' ? { stdin: true } : {}) },
+        input: { command, ...rest },
         category: 'execute',
         source: 'native',
         ...(params.reason ? { message: params.reason } : {}),
-        permissionKey: `shell:${command}`
+        permissionKey: `shell:${Object.keys(rest).length ? JSON.stringify([command, rest]) : command}`
     });
-    return { decision: toCodexDecision(resolved.decision, params.availableDecisions) };
+    return { decision: toCodexDecision(resolved.decision) };
 }
 
 /**

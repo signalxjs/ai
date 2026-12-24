@@ -383,6 +383,9 @@ export interface CommandExecutionRequestApprovalParams {
     readonly reason?: string | null;
     readonly command?: string | null;
     readonly cwd?: string | null;
+    /** What the ask is about when it is not the command itself: network access, or more rights for it. */
+    readonly networkApprovalContext?: unknown;
+    readonly additionalPermissions?: unknown;
     readonly availableDecisions?: readonly CommandExecutionApprovalDecision[] | null;
 }
 

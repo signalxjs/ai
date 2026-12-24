@@ -31,15 +31,15 @@ export function toPolicyInput(call: AcpToolCallUpdate): unknown {
 }
 
 /**
- * The key a session grant is kept under: the tool, and EVERYTHING the call
- * names — its command and all its files, or the whole input when it has
- * neither. A grant for one file never covers a call that names another.
+ * The key a session grant is kept under: the tool and all the files it names,
+ * or, for a command and for a call that names no file, its whole input. A grant
+ * for one file or command never covers another.
  */
 export function toPermissionKey(toolName: string, input: unknown): string {
-    const paths = [...new Set(pathsOf(input))];
-    const command = isRecord(input) ? input.command : undefined;
-    if (command !== undefined) return `${toolName}:${JSON.stringify([command, ...paths])}`;
-    if (paths.length) return `${toolName}:${paths.length === 1 && !paths[0]!.startsWith('[') ? paths[0] : JSON.stringify(paths)}`;
+    if (!(isRecord(input) && 'command' in input)) {
+        const paths = [...new Set(pathsOf(input))];
+        if (paths.length) return `${toolName}:${paths.length === 1 && !/^[[{"]/.test(paths[0]!) ? paths[0] : JSON.stringify(paths)}`;
+    }
     return input === undefined ? toolName : `${toolName}:${JSON.stringify(input)}`;
 }
 

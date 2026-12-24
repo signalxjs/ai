@@ -664,13 +664,13 @@ describe('@sigx/ai-agent-codex-cli', () => {
         const turn = session.prompt('list');
         const { events, result } = await drain(turn, async (e) => {
             if (e.type === 'request') {
-                expect(e).toMatchObject({ kind: 'permission', toolName: 'shell', callId: 'cmd_1', permissionKey: 'shell:ls -la' });
+                expect(e).toMatchObject({ kind: 'permission', toolName: 'shell', callId: 'cmd_1', permissionKey: 'shell:["ls -la",{"cwd":"/repo"}]' });
                 await session.respond(e.requestId, { type: 'permission', outcome: 'allow', scope: 'session' });
             }
         });
         expect(events.find((e) => e.type === 'tool-call')).toMatchObject({ callId: 'cmd_1', name: 'shell', category: 'execute', input: { command: 'ls -la', cwd: '/repo' } });
         expect(updates(events, 'cmd_1')).toEqual(['pending', 'in_progress', 'completed']);
-        expect(events.find((e) => e.type === 'ext' && e.name === 'turn/completed_decision')).toMatchObject({ data: { decision: 'acceptForSession' } });
+        expect(events.find((e) => e.type === 'ext' && e.name === 'turn/completed_decision')).toMatchObject({ data: { decision: 'accept' } });
         const t = createTranscript(session.id);
         const reduce = createReducer({ extensions: [codingExtension()] });
         for (const e of events) reduce(t, e);
@@ -679,7 +679,7 @@ describe('@sigx/ai-agent-codex-cli', () => {
         expect(textOf(events)).toBe('Done.');
     });
 
-    it('approval decisions map onto accept / acceptForSession (when offered) / decline / cancel', async () => {
+    it('approval decisions map onto accept / decline / cancel; Codex is never told to remember one', async () => {
         const decide = async (decision: Decision, available?: string[]) => {
             const fake = fakeAppServer({
                 onTurn: async (ctx) => {
@@ -695,8 +695,8 @@ describe('@sigx/ai-agent-codex-cli', () => {
             return (events.find((e) => e.type === 'ext' && e.name === 'turn/completed_decision') as { data: { decision: string } }).data.decision;
         };
         expect(await decide({ type: 'permission', outcome: 'allow', scope: 'once' })).toBe('accept');
-        expect(await decide({ type: 'permission', outcome: 'allow', scope: 'session' })).toBe('acceptForSession');
-        expect(await decide({ type: 'permission', outcome: 'allow', scope: 'session' }, ['accept', 'decline'])).toBe('accept');
+        expect(await decide({ type: 'permission', outcome: 'allow', scope: 'session' })).toBe('accept');
+        expect(await decide({ type: 'permission', outcome: 'allow', scope: 'session' }, ['accept', 'acceptForSession', 'decline'])).toBe('accept');
         expect(await decide({ type: 'permission', outcome: 'deny', scope: 'once' })).toBe('decline');
         expect(await decide({ type: 'cancel' })).toBe('cancel');
         // A headless session with no policy declines without asking.
@@ -729,6 +729,28 @@ describe('@sigx/ai-agent-codex-cli', () => {
         expect(diffs[0]).toMatchObject({ ns: 'coding', parentCallId: 'fc1', data: { path: 'src/a.ts', unifiedDiff: '--- a\n+++ b\n' } });
         expect(events.find((e) => e.type === 'ext' && e.name === 'files-changed')).toMatchObject({ data: { paths: ['src/a.ts', 'src/new.ts'] } });
         expect(updates(events, 'fc1')).toEqual(['pending', 'in_progress', 'completed']);
+    });
+
+    it('a command asks with all that changes its meaning, and a session grant covers just that', async () => {
+        const extra = [{}, {}, { cwd: '/repo/sub' }, { kind: 'writeStdin' }, { networkApprovalContext: { host: 'x.test', protocol: 'https' } }, { additionalPermissions: { network: { enabled: true } } }];
+        const decisions: string[] = [];
+        const fake = fakeAppServer({
+            onTurn: async (ctx) => {
+                for (const e of extra) decisions.push((await ctx.request<{ decision: string }>('item/commandExecution/requestApproval', { threadId: ctx.threadId, turnId: ctx.turnId, itemId: 'c', command: 'x', ...e })).decision);
+                await ctx.complete();
+            }
+        });
+        const session = await codexCli({ transport: fake.transport }).session({ cwd: '/repo' });
+        const keys: (string | undefined)[] = [];
+        const { events } = await drain(session.prompt('go'), async (e) => {
+            if (e.type !== 'request') return;
+            keys.push(e.permissionKey);
+            await session.respond(e.requestId, { type: 'permission', outcome: 'allow', scope: 'session' });
+        });
+        expect(keys).toEqual(['shell:x', 'shell:["x",{"cwd":"/repo/sub"}]', 'shell:["x",{"stdin":true}]', 'shell:["x",{"network":{"host":"x.test","protocol":"https"}}]', 'shell:["x",{"additionalPermissions":{"network":{"enabled":true}}}]']);
+        // Codex asked six times; the grant answered the repeated one without a question.
+        expect(decisions).toEqual(Array(6).fill('accept'));
+        expect(events.filter((e) => e.type === 'request-resolved').map((e) => (e as Extract<AgentEvent, { type: 'request-resolved' }>).by)).toEqual(['client', 'policy', 'client', 'client', 'client', 'client']);
     });
 
     it('a file change asks with the paths of its item, and is granted for exactly those', async () => {
