@@ -6,6 +6,13 @@ follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
+### Changed
+
+- Version bump in lockstep with `@sigx/ai-agent` 0.3.0; the ranges on the other
+  `@sigx/ai*` packages are `^0.3.0`. No code change in this package.
+
 ## [0.2.4] - 2026-12-24
 
 ### Changed

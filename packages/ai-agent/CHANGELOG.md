@@ -6,6 +6,19 @@ follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
+### Changed
+
+- **Breaking:** `subscribe({ epoch: 0, seq: 0 })` throws `ReplayGapError` when the session has
+  had more events than it keeps (2000). It used to return the rest without a
+  word. `useAgentSession` handles this by itself; code that calls `subscribe`
+  can go on with `subscribe(error.oldest)`.
+- The same goes for the session of `connectSession`, also for a client that
+  connected in the middle and asks for the start.
+- After a `gap` frame, a client gets the events the server still has. It used
+  to continue from the newest one.
+
 ### Added
 
 - `ReplayGapError`: `subscribe(from)` throws it when events after `from` are
@@ -15,17 +28,6 @@ follow [SemVer](https://semver.org/).
   conversation, or a part of it, is missing from the transcript.
 - `connectSession`: `remote.onGap(listener)` reports events that the server
   could not replay.
-
-### Changed
-
-- `subscribe({ epoch: 0, seq: 0 })` throws `ReplayGapError` when the session has
-  had more events than it keeps (2000). It used to return the rest without a
-  word. `useAgentSession` handles this by itself; code that calls `subscribe`
-  can go on with `subscribe(error.oldest)`.
-- The same goes for the session of `connectSession`, also for a client that
-  connected in the middle and asks for the start.
-- After a `gap` frame, a client gets the events the server still has. It used
-  to continue from the newest one.
 
 ### Fixed
 
