@@ -1,4 +1,4 @@
-/** The two errors the contract names: a harness failure with a code, and a prompt on a busy session. */
+/** The errors the contract names: a harness failure with a code, a replay that lost its start, and a prompt on a busy session. */
 
 export type AgentErrorCode = 'auth_required' | 'rate_limited' | 'context_exceeded' | 'process_exited' | 'provider_error' | 'protocol_error';
 
@@ -16,6 +16,20 @@ export class AgentError extends Error {
     }
     /** Vendor detail (e.g. the auth methods an agent accepts) — plain JSON. */
     readonly data: unknown;
+}
+
+/**
+ * `subscribe(from)` when events after `from` are gone: a session keeps only
+ * its latest events. `subscribe(error.oldest)` replays what is left, then live.
+ */
+export class ReplayGapError extends AgentError {
+    constructor(
+        message: string,
+        /** The oldest cursor that can still be replayed from. */
+        readonly oldest: { readonly epoch: number; readonly seq: number }
+    ) {
+        super('protocol_error', message);
+    }
 }
 
 /** `prompt()` while a turn runs on a session without the `steer` capability. */

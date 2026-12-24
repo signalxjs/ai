@@ -6,6 +6,13 @@ All notable changes to `@sigx/ai` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
+### Changed
+
+- Version bump in lockstep with `@sigx/ai-agent` 0.3.0; the range on
+  `@sigx/json-ui` is `^0.3.0`. No code change in this package.
+
 ## [0.2.4] - 2026-12-24
 
 ### Fixed

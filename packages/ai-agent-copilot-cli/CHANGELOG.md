@@ -6,6 +6,8 @@ follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
 ### Changed
 
 - **Breaking: the adapter uses `@microsoft/copilot-sdk` 2**, because
@@ -20,6 +22,9 @@ follow [SemVer](https://semver.org/).
     `mode: 'coding-agent'` and `RuntimeConnection.forSpawnedStdio()`: by default
     the SDK runs Copilot inside your process, where a crash ends your app.
 - Copilot still runs as a process of its own.
+- Tested with the real Copilot runtime and a model provider of our own. A session
+  signed in to GitHub Copilot was not tried with this SDK yet.
+- The ranges on `@sigx/ai` and `@sigx/ai-agent` are `^0.3.0`.
 
 ### Added
 

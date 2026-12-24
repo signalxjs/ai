@@ -406,6 +406,63 @@ describe('useAgentSession', () => {
         expect(codingState(m.view.transcript)?.diffs.map((d) => d.path)).toEqual(['src/a.ts']);
     });
 
+    describe('truncated', () => {
+        const LONG: MockStep[][] = [[{ text: 'word '.repeat(2500) }], [{ text: 'the last answer' }], [{ text: 'one more' }]];
+        const texts = (m: Mounted) => m.view.messages.map((x) => x.parts.map((p) => (p.type === 'text' ? p.text : '')).join(''));
+
+        it('a view that joins a long session late shows what is left, says so, and goes on', async () => {
+            const session = await openSession(LONG);
+            const first = mount(session);
+            await tick();
+            await session.prompt('a').result;
+            await session.prompt('b').result;
+            await tick();
+            expect(first.view.truncated).toBe(false);
+
+            const errors: Error[] = [];
+            const late = mount(session, { onError: (e) => errors.push(e) });
+            await tick();
+            expect(late.view.truncated).toBe(true);
+            expect(late.view.live).toBe(true);
+            expect(texts(late)).toContain('the last answer');
+            await late.view.prompt('c');
+            await tick();
+            expect(texts(late).at(-1)).toBe('one more');
+            expect(errors).toEqual([]);
+            expect(late.view.error).toBeUndefined();
+        });
+
+        it('over the wire: mounted before the gap arrives, and mounted after it', async () => {
+            const session = await openSession(LONG);
+            await session.prompt('a').result;
+            await session.prompt('b').result;
+            const served = serveSession(session, { agentId: 'mock', capabilities: mockAgent({ script: [] }).capabilities });
+            closers.push(() => served.close());
+            await tick();
+            const remote = await connectSession(inMemory(served), { from: { epoch: 0, seq: 0 } });
+            closers.push(() => remote.disconnect());
+            const before = mount(remote);
+            await tick(20);
+            const after = mount(remote);
+            await tick(20);
+            for (const m of [before, after]) {
+                expect(m.view.truncated).toBe(true);
+                expect(m.view.error).toBeUndefined();
+                expect(texts(m)).toContain('the last answer');
+            }
+        });
+
+        it('stays false for a complete replay and for from: live', async () => {
+            const session = await openSession([[{ text: 'one' }]]);
+            await session.prompt('a').result;
+            const whole = mount(session);
+            const live = mount(session, { from: 'live' });
+            await tick();
+            expect(whole.view.truncated).toBe(false);
+            expect(live.view.truncated).toBe(false);
+        });
+    });
+
     it('a lost connection lands in error and connected; reconnect() picks the turn back up', async () => {
         const agent = mockAgent({ script: [[{ text: 'back from the dead', delayMs: 2 }]] });
         const session = await agent.session();

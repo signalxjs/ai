@@ -3,11 +3,11 @@
  *
  * `session({ agents: { reviewer: { description, prompt, tools, maxTurns } } })`
  * gives the model one tool per definition, named after it. Calling it runs a
- * nested `modelAgent` — the same model, the definition's prompt as its system
+ * nested `modelAgent` — the session's model, the definition's prompt as its system
  * prompt, only the tools it names — through `agentTool`, so the sub-agent
  * framing, request routing, cancel and usage attribution come for free. The
- * definition's `model` is a harness alias; our engine has one model and
- * ignores it.
+ * definition's `model` picks from the models the agent offers; an id it does
+ * not offer leaves the sub-agent on the session's model.
  */
 
 import type { AnyTool, JsonSchema, StandardSchemaV1 } from '@sigx/ai';

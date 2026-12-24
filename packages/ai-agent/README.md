@@ -113,9 +113,21 @@ its `events(from)` sends the start message and yields the frames that follow.
 
 Coalescing (`coalesce: { maxDelayMs, maxBytes }`) merges runs of text deltas
 into one frame each to limit traffic — a sub-agent's nested deltas too, within
-their own part; off by default. Without an `eventLog`, a client whose cursor
-has left the in-memory buffer receives a `gap` frame and continues from the
-head — a `TranscriptStore` snapshot is the app's way to fill it.
+their own part; off by default.
+
+**When the start is gone.** A session keeps its last 2000 events in memory, and
+one long answer can be more. `session.subscribe(from)` throws a
+`ReplayGapError` when events after `from` are no longer there;
+`subscribe(error.oldest)` replays what is left. `serveSession` with an
+`eventLog` that was there from the start replays everything from the log.
+Without one, or when the log starts too late, the client receives a `gap` frame
+and then the events that are left. The same holds for a resumed session, which
+has only the events since the resume in memory: the log supplies the earlier
+ones, unless the harness repeats its history after a resume (ACP's
+`session/load`), which then stands for them. `remote.onGap(({ from, resumeAt }) => …)`
+says so, and a `TranscriptStore` snapshot is the app's way to fill it.
+`remote.subscribe(from)` throws the same error, also for events from before a
+client that connected live.
 
 **Steering and sub-agents cross the wire as they are locally.** A `prompt()`
 while a turn runs on a session with `steer` is sent like any prompt; the
@@ -241,14 +253,18 @@ the session's when absent), `maxTurns` as its step budget — through
 definition's name as `kind`, its events nested under the call, a request it
 raises answered through the host's `respond()`, `cancel({ agentId })`. The
 delegate is governed the way the host session is (same `policy`,
-`interactive`, `requestTimeoutMs`). A definition's `model` is a harness
-alias; this engine has one model and ignores it. A name that is not a valid
-tool name, collides with a tool, or names a tool the session does not have is
-refused at `session()` time with `protocol_error`.
+`interactive`, `requestTimeoutMs`). A `model` the agent does not offer (see
+"Switching model") leaves the delegate on the session's model. A name that is
+not a valid tool name, collides with a tool, or names a tool the session does
+not have is refused at `session()` time with `protocol_error`.
+
+Starting a sub-agent is a tool call without annotations, so `allowReadOnly`
+alone has no opinion on it: a person is asked, and a session that is not
+interactive refuses it. Name it to let it run:
 
 ```ts
 const session = await agent.session({
-    policy: allowReadOnly,
+    policy: firstMatch(allowTools(['reviewer']), allowReadOnly),
     agents: {
         reviewer: { description: 'Reviews a diff for correctness.', prompt: 'You review code. Be terse.', tools: ['read_file'], maxTurns: 4 }
     }
@@ -430,7 +446,7 @@ import { useAgentSession } from '@sigx/ai-agent/app';
 const view = useAgentSession(session); // a local AgentSession, or a connectSession client
 
 // view.transcript · .messages · .state · .turn · .requests · .usage · .costUsd
-//     .config · .agents · .agentTree · .error · .live · .connected · .capabilities
+//     .config · .agents · .agentTree · .error · .truncated · .live · .connected · .capabilities
 // view.prompt(input, opts?) · .respond(requestId, decision) · .cancel() · .cancelAgent(agentId)
 //     .configure(patch) · .reconnect()
 
@@ -461,7 +477,9 @@ What it guarantees:
   fires no callback, while the turn itself carries on.
 - **Late join by default.** It subscribes from `{ epoch: 0, seq: 0 }`, so a
   second tab replays the conversation and then follows it live. Pass
-  `{ from: 'live' }` or an explicit cursor to start elsewhere.
+  `{ from: 'live' }` or an explicit cursor to start elsewhere. When the session
+  no longer has all of it, the view shows what is left and `view.truncated` is
+  `true` — the place for a "the beginning is missing" line.
 - **Extensions plug in**: `useAgentSession(session, { extensions: [codingExtension()] })`
   uses the same `createReducer` plugins the headless reducer takes.
 - **Actions never reject.** A busy session or a broken transport lands in
@@ -524,12 +542,13 @@ step, and the rest of the script continues in that message.
 An adapter is a mapping from a harness onto the contract; the conformance
 suite checks the contract's invariants (gapless `seq`, one `turn-end` per turn,
 every request resolved exactly once, replay equality, cancel → `cancelled`, …)
-through twenty-five scenarios: `text`, `tool-permission`, `headless-deny`,
+through twenty-six scenarios: `text`, `tool-permission`, `headless-deny`,
 `tool-error`, `slow-tool`, `model-error`, `resume`, `input-request`,
 `structured-output`, `support-agent`, `busy-session`, `session-grant`,
-`request-timeout`, `configure`, `fork`, `list-sessions`, `late-join`,
-`portable-resume`, `prompt-after-close`, `respond-unknown`, `usage`,
-`delegate-tree`, `delegate-cancel`, `delegate-request` and `steer`. Each
+`request-timeout`, `streaming-tool-input`, `configure`, `fork`,
+`list-sessions`, `late-join`, `portable-resume`, `prompt-after-close`,
+`respond-unknown`, `usage`, `delegate-tree`, `delegate-cancel`,
+`delegate-request` and `steer`. Each
 scenario tells your factory what the agent must do — for a real harness that is
 a recorded fixture or a fake peer; the suite plays the client. A case that needs
 a capability the agent lacks is skipped with the reason (pass `capabilities` so
