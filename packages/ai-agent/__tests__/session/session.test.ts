@@ -305,6 +305,52 @@ describe('createSessionCore', () => {
         expect((await dflt.startTurn([image, file, resource], undefined, run).result).stopReason).toBe('end_turn');
     });
 
+    describe('a turn that ends with a question open', () => {
+        const ask = { kind: 'permission', toolName: 'x', source: 'client', permissionKey: 'x' } as const;
+
+        it('resolves it before turn-end when the run hears the cancel before the request does', async () => {
+            // A policy is awaited first, so the request starts listening on the turn's signal after the run does.
+            const { core: c, log } = core({ policy: () => undefined });
+            const all = collect(log.subscribe());
+            const turn = c.startTurn('hi', undefined, async (d, ctx) => {
+                const cancelled = new Promise<void>((r) => d.signal.addEventListener('abort', () => r(), { once: true }));
+                void ctx.resolve(ask, { parentCallId: 'call_parent' });
+                await cancelled;
+                d.end({ stopReason: 'cancelled' });
+            });
+            await tick();
+            expect(c.state).toBe('awaiting');
+            await c.cancel();
+            expect((await turn.result).stopReason).toBe('cancelled');
+            await tick();
+            expect(c.state).toBe('idle');
+            await c.close();
+            const events = await all;
+            expect(types(events).filter((t) => t !== 'state')).toEqual(['turn-start', 'request', 'request-resolved', 'turn-end']);
+            const request = events.find((e) => e.type === 'request') as Extract<AgentEvent, { type: 'request' }>;
+            expect(events.find((e) => e.type === 'request-resolved')).toMatchObject({ requestId: request.requestId, outcome: 'cancel', by: 'cancel', turnId: turn.id, parentCallId: 'call_parent' });
+        });
+
+        it('settles the asker too when the run ends without a cancel, and a late answer changes nothing', async () => {
+            const { core: c, log } = core();
+            const all = collect(log.subscribe());
+            let decision: unknown;
+            const turn = c.startTurn('hi', undefined, async (d, ctx) => {
+                void ctx.resolve(ask, { requestId: 'q' }).then((r) => (decision = r.decision));
+                await tick();
+                d.end({ stopReason: 'end_turn' });
+            });
+            await turn.result;
+            await c.respond('q', { type: 'permission', outcome: 'allow', scope: 'session' });
+            await tick();
+            expect(decision).toEqual({ type: 'cancel' });
+            expect(c.grants.has('x')).toBe(false);
+            await c.close();
+            const events = await all;
+            expect(types(events).filter((t) => t !== 'state')).toEqual(['turn-start', 'request', 'request-resolved', 'turn-end']);
+        });
+    });
+
     it('the session signal cancels turns', async () => {
         const ctrl = new AbortController();
         const { core: c } = core({ signal: ctrl.signal });
