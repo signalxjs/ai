@@ -41,7 +41,7 @@ export type {
     AgentEvent,
     EventOf
 } from './protocol/index.js';
-export { toPromptParts, partsText, NO_CAPABILITIES, capabilities, AgentError, SessionBusyError, isAgentEvent, isTurnEvent } from './protocol/index.js';
+export { toPromptParts, partsText, NO_CAPABILITIES, capabilities, AgentError, ReplayGapError, SessionBusyError, isAgentEvent, isTurnEvent } from './protocol/index.js';
 
 // Policy
 export type { SessionGrants, PolicyRequest, PolicyContext, PolicyResult, Policy, ResolveContext, Resolved } from './policy/index.js';

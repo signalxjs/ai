@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { allowAll, memoryEventLog, createTranscript, reduceAgentEvent, SessionBusyError, AgentError, type AgentCapabilities, type AgentEvent, type AgentSession, type EventLogStore } from '@sigx/ai-agent';
-import { serveSession, connectSession, RemoteCommandError, type ServedSession, type SessionTransport, type WireCommand, type WireCommandPayload, type WireFrame, type Cursor } from '@sigx/ai-agent/wire';
+import { allowAll, memoryEventLog, createTranscript, reduceAgentEvent, SessionBusyError, AgentError, ReplayGapError, type AgentCapabilities, type AgentEvent, type AgentSession, type EventLogStore } from '@sigx/ai-agent';
+import { serveSession, connectSession, coalesceFrames, RemoteCommandError, type ServedSession, type SessionTransport, type WireCommand, type WireCommandPayload, type WireFrame, type Cursor } from '@sigx/ai-agent/wire';
 import { mockAgent, MOCK_CAPABILITIES, type MockStep } from '@sigx/ai-agent/testing';
 import { collect, drain, textOf, tick } from '../helpers';
 
@@ -714,6 +714,121 @@ describe('serveSession / connectSession', () => {
         expect(joined[0]).toBe(2);
         expect(joined).toEqual(joined.map((_, i) => i + 2));
         expect(joined.at(-1)).toBe(slow.served.head.seq);
+    });
+
+    describe('a session longer than its buffer', () => {
+        const LONG: MockStep[][] = [[{ text: 'word '.repeat(2500) }], [{ text: 'last' }], [{ text: 'more' }]];
+        /** The session's buffer no longer has the start when `serveSession` first sees it. */
+        const servedLate = async (options: Partial<Parameters<typeof serveSession>[1]> = {}) => {
+            const agent = mockAgent({ script: LONG });
+            const session = await agent.session();
+            await session.prompt('a').result;
+            await session.prompt('b').result;
+            const served = serveSession(session, { agentId: agent.id, capabilities: agent.capabilities, ...options });
+            await tick(5);
+            return { session, served };
+        };
+        const START: Cursor = { epoch: 0, seq: 0 };
+        const read = async (served: ServedSession, from: Cursor) => {
+            const frames = await collect(served.events(from, { signal: AbortSignal.timeout(60) }));
+            const events = frames.filter((f): f is Extract<WireFrame, { kind: 'event' }> => f.kind === 'event');
+            expect(events.map((f) => f.seq)).toEqual(events.map((_, i) => events[0]!.seq + i));
+            expect(events.at(-1)!.seq).toBe(served.head.seq);
+            return { kinds: [...new Set(frames.map((f) => f.kind))], gaps: frames.filter((f) => f.kind === 'gap'), events };
+        };
+
+        it.each([START, { epoch: 1, seq: 0 }])('without a store: a gap, then what is left (from %o)', async (from) => {
+            const { served } = await servedLate();
+            const { kinds, gaps, events } = await read(served, from);
+            expect(kinds).toEqual(['hello', 'gap', 'event']);
+            expect(events).toHaveLength(2000);
+            expect(gaps).toEqual([{ v: 1, kind: 'gap', from, resumeAt: { epoch: 1, seq: events[0]!.seq - 1 } }]);
+        });
+
+        it('with a store from the start: everything, no gap', async () => {
+            const { session, served } = await serve(LONG, {}, { eventLog: memoryEventLog() });
+            await session.prompt('a').result;
+            await tick(5);
+            const { kinds, events } = await read(served, START);
+            expect(kinds).toEqual(['hello', 'event']);
+            expect(events[0]!.seq).toBe(1);
+        });
+
+        it('with a store that starts too late: a gap, then what the store has', async () => {
+            const { served } = await servedLate({ eventLog: memoryEventLog() });
+            const { kinds, gaps, events } = await read(served, START);
+            expect(kinds).toEqual(['hello', 'gap', 'event']);
+            expect(gaps).toMatchObject([{ from: START, resumeAt: { epoch: 1, seq: events[0]!.seq - 1 } }]);
+        });
+
+        it('a store that lags behind loses nothing, even with a small tail buffer', async () => {
+            const store = memoryEventLog();
+            let held = false;
+            const { session, served } = await serve(LONG, {}, { tailBufferSize: 100, eventLog: { read: (id, from) => store.read(id, from), append: (e) => (held ? new Promise(() => {}) : store.append(e)) } });
+            await session.prompt('a').result;
+            await tick(5);
+            held = true; // from here on nothing reaches the store any more
+            await session.prompt('b').result;
+            await tick(5);
+            const frames = await collect(served.events(START, { signal: AbortSignal.timeout(60) }));
+            const got = frames.filter((f): f is Extract<WireFrame, { kind: 'event' }> => f.kind === 'event').map((f) => f.seq);
+            expect(got).toEqual(got.map((_, i) => i + 1));
+            expect(frames.at(-1)).toMatchObject({ event: { type: 'state', value: 'idle' } });
+            expect(got.length).toBeGreaterThan(store.size);
+        });
+
+        it('a client that asks for the start hears about the gap, and its own buffer says so too', async () => {
+            const { served } = await servedLate();
+            const connecting = connectSession(inMemory(served), { from: START });
+            const remote = await connecting;
+            const gaps: unknown[] = [];
+            const off = remote.onGap((gap) => gaps.push(gap));
+            await tick(20);
+            off();
+            expect(gaps).toEqual([{ from: START, resumeAt: { epoch: 1, seq: served.head.seq - 2000 } }]);
+            let error: unknown;
+            try {
+                remote.subscribe(START);
+            } catch (e) {
+                error = e;
+            }
+            expect(error).toBeInstanceOf(ReplayGapError);
+            const { oldest } = error as ReplayGapError;
+            const it = remote.subscribe(oldest)[Symbol.asyncIterator]();
+            expect((await it.next()).value).toMatchObject({ epoch: 1, seq: oldest.seq + 1 });
+            // The session is usable as ever.
+            expect((await remote.prompt('c').result).stopReason).toBe('end_turn');
+            remote.disconnect();
+        });
+
+        it('a client that connected live in the middle knows it has no start', async () => {
+            const { session, served } = await serve([[{ text: 'one' }], [{ text: 'two' }]]);
+            await session.prompt('a').result;
+            await tick(5);
+            const joined = served.head;
+            const remote = await connectSession(inMemory(served));
+            expect(() => remote.subscribe(START)).toThrow(ReplayGapError); // before the first event, too
+            await remote.prompt('b').result;
+            expect(() => remote.subscribe(START)).toThrow(ReplayGapError);
+            expect(() => remote.subscribe(joined)).not.toThrow();
+            remote.disconnect();
+        });
+
+        it('merged deltas of an upstream server are not a gap', async () => {
+            const store = memoryEventLog();
+            const { session, served } = await serve(LONG);
+            const upstream: SessionTransport = { send: (c) => served.handleCommand(c), events: (from, o) => coalesceFrames(served.events(from, o)) };
+            const relay = await connectSession(upstream, { from: START, bufferSize: 3 });
+            const again = serveSession(relay, { agentId: 'relay', capabilities: relay.capabilities, eventLog: store });
+            await session.prompt('a').result;
+            await tick(60);
+            const stored = await collect(store.read(relay.id));
+            const merged = stored.findIndex((e) => e.type === 'part-delta');
+            const frames = await collect(again.events(stored[merged - 1]!, { signal: AbortSignal.timeout(60) }));
+            expect(frames[1]).toMatchObject({ kind: 'event', event: { type: 'part-delta' } });
+            expect(frames.some((f) => f.kind === 'gap')).toBe(false);
+            relay.disconnect();
+        });
     });
 
     it('a serverStream-shaped transport: a POST-style command function and a generator of frames', async () => {

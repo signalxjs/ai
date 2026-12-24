@@ -71,6 +71,8 @@ export interface AgentSessionClient extends AgentSession {
     readonly cursor: Cursor | undefined;
     /** Observe `status`; returns the unsubscribe. */
     onStatusChange(listener: (status: ClientStatus) => void): () => void;
+    /** Called when the server could not replay everything: the events between the two cursors are lost, the stream goes on after `resumeAt`. Returns the unsubscribe. */
+    onGap(listener: (gap: { readonly from: Cursor; readonly resumeAt: Cursor }) => void): () => void;
     /** From `lost`: follow again from the last cursor with a fresh attempt budget. A no-op in any other status. */
     reconnect(): void;
     /** Stop following events without closing the remote session. Final: pending turns reject. */
@@ -90,6 +92,8 @@ export async function connectSession(transport: SessionTransport, options: Conne
     let last: Cursor | undefined = options.from;
     let status: ClientStatus = 'connecting';
     const listeners = new Set<(status: ClientStatus) => void>();
+    const gapListeners = new Set<(gap: { readonly from: Cursor; readonly resumeAt: Cursor }) => void>();
+    if (last) buffer.reset(last);
     const setStatus = (value: ClientStatus) => {
         if (status === value) return;
         status = value;
@@ -117,7 +121,7 @@ export async function connectSession(transport: SessionTransport, options: Conne
                 hello = frame;
                 // A live connection starts at the server's head, so a stream that
                 // breaks before its first event still reconnects from a cursor.
-                last ??= frame.head;
+                if (!last) buffer.reset((last = frame.head));
                 resolveHello(frame);
                 break;
             case 'event': {
@@ -132,6 +136,7 @@ export async function connectSession(transport: SessionTransport, options: Conne
             case 'gap':
                 buffer.reset(frame.resumeAt);
                 last = frame.resumeAt;
+                for (const listener of gapListeners) listener({ from: frame.from, resumeAt: frame.resumeAt });
                 break;
         }
     };
@@ -211,6 +216,12 @@ export async function connectSession(transport: SessionTransport, options: Conne
             listeners.add(listener);
             return () => {
                 listeners.delete(listener);
+            };
+        },
+        onGap(listener) {
+            gapListeners.add(listener);
+            return () => {
+                gapListeners.delete(listener);
             };
         },
         reconnect() {

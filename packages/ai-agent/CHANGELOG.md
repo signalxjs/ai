@@ -6,6 +6,35 @@ follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `ReplayGapError`: `subscribe(from)` throws it when events after `from` are
+  gone. It is an `AgentError` with the code `protocol_error`, as before, and
+  its `oldest` is the cursor from which the rest can be replayed.
+- `useAgentSession`: `view.truncated` is `true` when the start of the
+  conversation, or a part of it, is missing from the transcript.
+- `connectSession`: `remote.onGap(listener)` reports events that the server
+  could not replay.
+
+### Changed
+
+- `subscribe({ epoch: 0, seq: 0 })` throws `ReplayGapError` when the session has
+  had more events than it keeps (2000). It used to return the rest without a
+  word. `useAgentSession` handles this by itself; code that calls `subscribe`
+  can go on with `subscribe(error.oldest)`.
+- The same goes for the session of `connectSession`, also for a client that
+  connected in the middle and asks for the start.
+- After a `gap` frame, a client gets the events the server still has. It used
+  to continue from the newest one.
+
+### Fixed
+
+- A late joiner of a long session no longer misses the start silently:
+  `serveSession` reads its `eventLog` for it, or sends the `gap` frame the README
+  promised. A log that starts too late is reported as a gap as well.
+- With an `eventLog` that is slow to store, a client that catches up no longer
+  misses the events that were not stored yet, as long as the session still has them.
+
 ## [0.2.3] - 2026-12-23
 
 ### Changed

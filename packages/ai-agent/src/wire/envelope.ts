@@ -66,7 +66,7 @@ export type WireFrame =
           readonly kind: 'gap';
           /** The cursor the client asked for, which the server can no longer replay from. */
           readonly from: Cursor;
-          /** Where the stream continues; the client resets its state to it. */
+          /** Where the stream continues: the events after it follow, those between `from` and it are lost. */
           readonly resumeAt: Cursor;
       };
 

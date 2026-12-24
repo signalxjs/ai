@@ -6,7 +6,7 @@ export type { RequestKind, ToolAnnotations, RequestOption, Decision, ConfigValue
 export type { AgentCapabilities } from './capabilities.js';
 export { NO_CAPABILITIES, capabilities } from './capabilities.js';
 export type { AgentErrorCode } from './errors.js';
-export { AgentError, SessionBusyError } from './errors.js';
+export { AgentError, ReplayGapError, SessionBusyError } from './errors.js';
 export type {
     StopReason,
     ToolStatus,

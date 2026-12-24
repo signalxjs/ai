@@ -4,12 +4,13 @@
  * Commands come in through `handleCommand` (idempotent by `commandId`, run
  * through `authorize` first), events go out through `events(from)`: a
  * `hello`, a replay from the session's buffer — or from an `EventLogStore`
- * when the buffer has moved on, or a `gap` when there is none — then live.
+ * when the buffer has moved on — then live. Where events are lost for good, a
+ * `gap` says so and the stream continues with what is left.
  * Topology (WebSocket, `serverStream`, a relay) is the app's business.
  */
 
 import type { AgentCapabilities, AgentEvent } from '../protocol/index.js';
-import { AgentError, SessionBusyError } from '../protocol/index.js';
+import { AgentError, ReplayGapError, SessionBusyError } from '../protocol/index.js';
 import type { AgentSession } from '../session/index.js';
 import type { EventLogStore } from '../store/index.js';
 import { createQueue } from '../utils/queue.js';
@@ -97,6 +98,27 @@ function validateCommand(command: WireCommand): string | undefined {
     }
 }
 
+/** Everything the session still has, then live. */
+function subscribeKept(session: AgentSession): AsyncIterable<AgentEvent> {
+    try {
+        return session.subscribe({ epoch: 0, seq: 0 });
+    } catch (e) {
+        if (!(e instanceof ReplayGapError)) throw e;
+        return session.subscribe(e.oldest);
+    }
+}
+
+/**
+ * Whether events between `after` and `next` are missing. An older epoch's end
+ * is not known, so a new epoch only has to be there from its start. A merged
+ * `part-delta` (a served client of another server) stands for several `seq`s
+ * and is no proof — but no session starts with one.
+ */
+function skips(after: Cursor, next: AgentEvent): boolean {
+    const seq = after.epoch < next.epoch ? 0 : after.seq;
+    return next.seq > seq + 1 && (seq === 0 || next.type !== 'part-delta');
+}
+
 export function serveSession(session: AgentSession, options: ServeSessionOptions): ServedSession {
     const cacheSize = options.commandCacheSize ?? 256;
     const replies = new Map<string, Promise<WireReply>>();
@@ -106,7 +128,7 @@ export function serveSession(session: AgentSession, options: ServeSessionOptions
     // Track the head (and feed the store) from everything the session has
     // buffered. Serving ends with this subscription: when it drops, `hello.head`
     // and `gap.resumeAt` would go stale, so commands are refused from then on.
-    const tracking = session.subscribe({ epoch: 0, seq: 0 })[Symbol.asyncIterator]();
+    const tracking = subscribeKept(session)[Symbol.asyncIterator]();
     const tracker = (async () => {
         try {
             for (;;) {
@@ -174,6 +196,8 @@ export function serveSession(session: AgentSession, options: ServeSessionOptions
         // between may be lost.
         let source: AsyncIterable<AgentEvent>;
         let last: Cursor | undefined = from;
+        /** The buffer moved on: where it starts now — unknown for a session that does not say. */
+        let oldest: Cursor | undefined;
         let evicted: { readonly live: ReturnType<typeof createQueue<AgentEvent>>; readonly release: () => void } | undefined;
         if (!from) source = session.subscribe();
         else {
@@ -181,11 +205,13 @@ export function serveSession(session: AgentSession, options: ServeSessionOptions
                 source = session.subscribe(from);
             } catch (e) {
                 if (!(e instanceof AgentError) || e.code !== 'protocol_error') throw e;
-                // The buffer moved on: subscribe to the live tail now (nothing is
-                // missed) and drain it into our own bounded queue while the store
+                // The buffer moved on: subscribe to what is left of it and the live
+                // tail now (nothing is missed, not even events a slow store has yet
+                // to append) and drain it into our own bounded queue while the store
                 // fills the middle — a long replay must not overflow the session's
                 // per-subscriber backlog.
-                const liveIterator = session.subscribe()[Symbol.asyncIterator]();
+                if (e instanceof ReplayGapError) oldest = e.oldest;
+                const liveIterator = session.subscribe(oldest)[Symbol.asyncIterator]();
                 let released = false;
                 const release = () => {
                     if (released) return;
@@ -193,8 +219,10 @@ export function serveSession(session: AgentSession, options: ServeSessionOptions
                     void liveIterator.return?.();
                 };
                 // Bounded like the session's own subscriber queues: a stalled store
-                // replay must fail the stream, not grow memory without limit.
-                const live = createQueue<AgentEvent>({ onClose: release, maxSize: options.tailBufferSize ?? 10_000 });
+                // replay must fail the stream, not grow memory without limit. What
+                // the session still had comes on top: the store does not delay it.
+                const kept = oldest && oldest.epoch === head.epoch ? Math.max(0, head.seq - oldest.seq) : 0;
+                const live = createQueue<AgentEvent>({ onClose: release, maxSize: (options.tailBufferSize ?? 10_000) + kept });
                 void (async () => {
                     try {
                         for (;;) {
@@ -212,6 +240,14 @@ export function serveSession(session: AgentSession, options: ServeSessionOptions
             }
         }
         const hello: WireFrame = { v: V, kind: 'hello', agentId: options.agentId, sessionId: session.id, sessionRef: session.ref, capabilities: options.capabilities, head };
+        // The store may start too late as well (it was attached to a session that
+        // had run for a while): the first event after `from` tells.
+        let unchecked = evicted !== undefined && options.eventLog !== undefined;
+        const gapBefore = (e: AgentEvent): WireFrame | undefined => {
+            if (!unchecked) return undefined;
+            unchecked = false;
+            return skips(from!, e) ? { v: V, kind: 'gap', from: from!, resumeAt: { epoch: e.epoch, seq: e.seq - 1 } } : undefined;
+        };
         if (evicted) {
             let handedOff = false;
             try {
@@ -220,12 +256,14 @@ export function serveSession(session: AgentSession, options: ServeSessionOptions
                     for await (const e of options.eventLog.read(session.id, from!)) {
                         if (signal?.aborted) return;
                         if (last && !cursorBefore(last, e)) continue;
+                        const gap = gapBefore(e);
+                        if (gap) yield gap;
                         last = { epoch: e.epoch, seq: e.seq };
                         yield toFrame(e);
                     }
                 } else {
-                    yield { v: V, kind: 'gap', from: from!, resumeAt: head };
-                    last = head;
+                    last = oldest ?? head;
+                    yield { v: V, kind: 'gap', from: from!, resumeAt: last };
                 }
                 handedOff = true;
             } finally {
@@ -254,6 +292,8 @@ export function serveSession(session: AgentSession, options: ServeSessionOptions
                 if (next.done || signal?.aborted) return;
                 const e = next.value;
                 if (last && !cursorBefore(last, e)) continue; // already delivered from the store
+                const gap = gapBefore(e);
+                if (gap) yield gap;
                 last = { epoch: e.epoch, seq: e.seq };
                 yield toFrame(e);
             }
