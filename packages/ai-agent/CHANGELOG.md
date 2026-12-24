@@ -47,6 +47,9 @@ follow [SemVer](https://semver.org/).
   the `turn-end`, for every adapter.
 - An answer that comes after the turn has ended is ignored. It could still run
   the tool, or allow it for the rest of the session.
+- README: a sub-agent definition's `model` picks from the agent's `models`,
+  the `reviewer` example lets the sub-agent start, and the list of conformance
+  scenarios is complete.
 
 ## [0.2.4] - 2026-12-24
 
