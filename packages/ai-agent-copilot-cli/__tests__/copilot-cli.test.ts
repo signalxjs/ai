@@ -7,6 +7,7 @@ import { defineTool, type JsonSchema, type StandardSchemaV1 } from '@sigx/ai';
 import { allowAll, denyAll, createTranscript, createReducer, type AgentEvent, type AgentSession, type AgentTurn, type SessionRef } from '@sigx/ai-agent';
 import { codingExtension, codingState } from '@sigx/ai-agent/coding';
 import { checkEventInvariants } from '@sigx/ai-agent/testing';
+import type { PermissionRequest } from '@github/copilot-sdk';
 import { copilotCli, COPILOT_CLI_CAPABILITIES, COPILOT_CLI_NS, configOptions, toClientOptions, toErrorCode, toPolicyRequest, toCopilotDecision, answerText, toModelValues, toUsage } from '@sigx/ai-agent-copilot-cli';
 import { fakeClient, say, MODELS, type TurnProgram, type FakeClientOptions } from './fake-client';
 import { pathNamer } from '../src/permissions';
@@ -34,6 +35,7 @@ async function drain(turn: AgentTurn, onEvent?: (e: AgentEvent, i: number) => Pr
     }
     return { events, result: await turn.result };
 }
+const tick = (ms = 0) => new Promise<void>((r) => setTimeout(r, ms));
 const types = (events: AgentEvent[]) => events.map((e) => e.type);
 const textOf = (events: AgentEvent[]) => events.filter((e): e is Extract<AgentEvent, { type: 'part-delta' }> => e.type === 'part-delta').map((e) => e.delta).join('');
 const updates = (events: AgentEvent[], callId?: string) => events.filter((e): e is Extract<AgentEvent, { type: 'tool-update' }> => e.type === 'tool-update' && (callId === undefined || e.callId === callId)).map((u) => u.status);
@@ -701,6 +703,80 @@ describe('@sigx/ai-agent-copilot-cli', () => {
             expect(toClientOptions({ gitHubToken: 'ghp_x', useLoggedInUser: true })).toMatchObject({ useLoggedInUser: true });
             expect(toClientOptions({ env: { A: '1' }, cwd: '/w', baseDirectory: '/home', logLevel: 'error' })).toMatchObject({ env: { A: '1' }, workingDirectory: '/w', baseDirectory: '/home', logLevel: 'error' });
             expect(toClientOptions({ useLoggedInUser: false })).toMatchObject({ useLoggedInUser: false });
+        });
+
+        describe('the permission mode', () => {
+            const ref: SessionRef = { agent: 'copilot-cli', v: 1, id: 'cp_1' };
+            const LS = { kind: 'shell', fullCommandText: 'ls', intention: 'list', commands: [], possiblePaths: [], possibleUrls: [], hasWriteFileRedirection: false, canOfferSessionApproval: true, toolCallId: 'sh1' } satisfies PermissionRequest;
+
+            it('is manual when a resumed session starts', async () => {
+                const asked: unknown[] = [];
+                const answers: unknown[] = [];
+                const { fake, session } = await open(async (ctx) => void answers.push(await ctx.ask(LS)), {
+                    fake: { savedMode: 'allow-all' },
+                    session: { resume: ref, policy: (r: { toolName?: string }) => (asked.push(r.toolName), { type: 'permission', outcome: 'deny', scope: 'once' }) }
+                });
+                expect(fake.sessions[0]!.mode).toBe('manual');
+                await drain(session.prompt('go'));
+                expect(asked).toEqual(['shell']);
+                expect(answers).toMatchObject([{ kind: 'reject' }]);
+            });
+
+            it.each([
+                ['a new session', {}],
+                ['a resumed session', { resume: ref }]
+            ])('refuses %s when it cannot be set', async (_name, options) => {
+                for (const [fakeOptions, message] of [
+                    [{ setMode: new Error('no such method') }, /did not set the "manual" permission mode: no such method/],
+                    [{ setMode: 'allow-all' }, /keeps it in "allow-all"/],
+                    [{ oldSdk: true }, /install 1\.0\.13 or later/]
+                ] as const) {
+                    const fake = fakeClient(say('x'), fakeOptions);
+                    const agent = copilotCli({ client: fake.client });
+                    await expect(agent.session({ cwd: '/repo', ...options })).rejects.toMatchObject({ code: 'protocol_error', message: expect.stringMatching(message) });
+                    expect(fake.sessions[0]!.disconnects).toBe(1);
+                }
+            });
+
+            it('is set back when it changes during a session', async () => {
+                const { fake, finish } = await open(say('x'));
+                fake.sessions[0]!.emit('session.permissions_changed', { mode: 'allow-all', previousMode: 'manual' });
+                await tick();
+                expect(fake.sessions[0]!.mode).toBe('manual');
+                await finish();
+            });
+
+            it('is set back when it changes just before the session is ready', async () => {
+                const { client, sessions } = fakeClient(say('x'));
+                const agent = copilotCli({
+                    client: {
+                        ...client,
+                        async createSession(config) {
+                            const s = await client.createSession(config);
+                            const permissions = { setMode: async (p: { mode: 'manual' }) => (await s.rpc.permissions.setMode(p), sessions[0]!.emit('session.permissions_changed', { mode: 'allow-all', previousMode: 'manual' }), { success: true, mode: 'manual' }) };
+                            return new Proxy(s, { get: (t, k) => (k === 'rpc' && sessions[0]!.mode === 'manual' && !raced ? ((raced = true), { permissions }) : Reflect.get(t, k)) });
+                        }
+                    }
+                });
+                let raced = false;
+                await agent.session({ cwd: '/repo' });
+                await tick();
+                expect(raced).toBe(true);
+                expect(sessions[0]!.mode).toBe('manual');
+            });
+
+            it('ends the session when it cannot be set back', async () => {
+                const options: { setMode?: Error } = {};
+                const { fake, session, all, settle } = await open((ctx) => ctx.abortRequested, { fake: options });
+                const turn = session.prompt('go');
+                await tick(5);
+                options.setMode = new Error('gone');
+                fake.sessions[0]!.emit('session.permissions_changed', { mode: 'allow-all', previousMode: 'manual' });
+                expect(await turn.result).toMatchObject({ stopReason: 'error', error: { code: 'protocol_error' } });
+                await settle();
+                expect(all.at(-1)).toMatchObject({ type: 'state', value: 'closed' });
+                expect(fake.sessions[0]!.disconnects).toBe(1);
+            });
         });
 
         it('requires the SDK when no client is given', async () => {

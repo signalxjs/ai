@@ -65,14 +65,17 @@ the runtime's. `copilotCli({ client })` takes a ready `CopilotClient` — or, in
 tests, anything that satisfies `CopilotClientLike` (the SDK's own classes are
 checked against it).
 
+Every session runs in Copilot's `manual` permission mode, in which its requests
+come to your policy. If the runtime can't do that, `session()` fails.
+
 ## Install
 
 ```bash
 npm install @sigx/ai @sigx/ai-agent @sigx/ai-agent-copilot-cli @github/copilot-sdk
 ```
 
-Node only (the SDK spawns a process). The SDK is a peer dependency; it brings
-the runtime with it.
+Node only (the SDK spawns a process). The SDK is a peer dependency (1.0.13 or
+later, 1.x); it brings the runtime with it.
 
 ## Documentation
 

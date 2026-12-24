@@ -17,6 +17,8 @@ follow [SemVer](https://semver.org/).
 
 ### Changed
 
+- Needs `@github/copilot-sdk` 1.0.13 or later (it was 1.0.0), for the permission
+  mode below.
 - The `permissionKey` of a `write` or `read` that names several files has all of
   them, and that of an MCP tool, a hook or a memory its whole input. A "yes, for
   the session" covers just that, so users can see more questions than before.
@@ -26,6 +28,8 @@ follow [SemVer](https://semver.org/).
 
 ### Fixed
 
+- A session always starts in Copilot's `manual` permission mode, a resumed one
+  too, and stays in it. If the runtime can't do that, `session()` fails.
 - A request to run outside the sandbox says so (`input.sandboxBypass`) and is a
   question of its own.
 - A policy sees every file a `write` plans, and the file a `read` or `write`
