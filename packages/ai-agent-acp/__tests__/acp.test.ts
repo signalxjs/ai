@@ -6,15 +6,16 @@
  * stdio takes, minus the process.
  */
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineTool, type JsonSchema, type StandardSchemaV1 } from '@sigx/ai';
-import { allowAll, denyAll, AgentError, createReducer, createTranscript, type AgentEvent } from '@sigx/ai-agent';
-import { codingState, codingExtension } from '@sigx/ai-agent/coding';
-import { acp, gemini, cursor, claudeCodeAcp, codexAcp, copilotAcp, ACP_BASE_CAPABILITIES } from '@sigx/ai-agent-acp';
+import { allowAll, denyAll, AgentError, createGrants, createReducer, createTranscript, firstMatch, resolveRequest, type AgentEvent, type PolicyContext, type PolicyRequest } from '@sigx/ai-agent';
+import { allowCategories, codingState, codingExtension, denyOutside } from '@sigx/ai-agent/coding';
+import { acp, gemini, cursor, claudeCodeAcp, codexAcp, copilotAcp, ACP_BASE_CAPABILITIES, type AcpToolCallUpdate } from '@sigx/ai-agent-acp';
 import { fakeAcpAgent, FULL_CAPABILITIES, type FakeAcp } from './fake-acp-agent';
 import { isInsideRoots } from '../src/client-methods';
+import { toPermissionKey, toPolicyInput } from '../src/permission';
 import { toConfigView } from '../src/stream';
 
 const collect = async <T>(it: AsyncIterable<T>) => {
@@ -201,7 +202,7 @@ describe('acp(): sessions and turns', () => {
         const { agent } = connect({
             onPrompt: async (api) => {
                 outcomes.push(await api.permission({ toolCall: { toolCallId: 'c1', title: 'Run tests', name: 'shell', kind: 'execute', rawInput: { command: 'npm test' } }, options }));
-                outcomes.push(await api.permission({ toolCall: { toolCallId: 'c2', title: 'Run tests', name: 'shell', kind: 'execute' }, options }));
+                outcomes.push(await api.permission({ toolCall: { toolCallId: 'c2', title: 'Run tests', name: 'shell', kind: 'execute', rawInput: { command: 'npm test' } }, options }));
                 outcomes.push(await api.permission({ toolCall: { toolCallId: 'c3', title: 'Delete', name: 'rm', kind: 'delete', locations: [{ path: '/repo/a' }] }, options }));
                 await api.text('ok');
                 return { stopReason: 'end_turn' };
@@ -213,15 +214,15 @@ describe('acp(): sessions and turns', () => {
         for await (const e of turn) {
             seen.push(e);
             if (e.type === 'request') {
-                expect(e).toMatchObject({ kind: 'permission', toolName: e.callId === 'c3' ? 'rm' : 'shell', permissionKey: e.callId === 'c3' ? 'rm:/repo/a' : 'shell', options: expect.arrayContaining([{ id: 'a1', label: 'Allow once', description: 'allow_once' }]) });
+                expect(e).toMatchObject({ kind: 'permission', toolName: e.callId === 'c3' ? 'rm' : 'shell', permissionKey: e.callId === 'c3' ? 'rm:/repo/a' : 'shell:{"command":"npm test"}', options: expect.arrayContaining([{ id: 'a1', label: 'Allow once', description: 'allow_once' }]) });
                 if (e.callId === 'c1') await session.respond(e.requestId, { type: 'permission', outcome: 'allow', scope: 'session' });
                 else if (e.callId === 'c3') await session.respond(e.requestId, { type: 'permission', outcome: 'deny', scope: 'once' });
             }
         }
-        // c2 was granted from the session grant made on c1 (same permissionKey `shell`): no request.
+        // c2 was granted from the session grant made on c1 (the same command): no request.
         expect(seen.filter((e) => e.type === 'request').map((e) => (e as Extract<AgentEvent, { type: 'request' }>).callId)).toEqual(['c1', 'c3']);
-        // The grant is session-scoped, so its reuse on c2 also picks `allow_always`.
-        expect(outcomes).toEqual([{ outcome: 'selected', optionId: 'aa' }, { outcome: 'selected', optionId: 'aa' }, { outcome: 'selected', optionId: 'r1' }]);
+        // The grant is ours to remember: the agent hears `allow_once` both times.
+        expect(outcomes).toEqual([{ outcome: 'selected', optionId: 'a1' }, { outcome: 'selected', optionId: 'a1' }, { outcome: 'selected', optionId: 'r1' }]);
         expect(seen.filter((e) => e.type === 'request-resolved').map((e) => (e as Extract<AgentEvent, { type: 'request-resolved' }>).by)).toEqual(['client', 'policy', 'client']);
 
         // Headless: the policy denies → the reject option; with no reject option offered → `cancelled`.
@@ -236,6 +237,61 @@ describe('acp(): sessions and turns', () => {
         const s2 = await headless.agent.session({ cwd, interactive: false, policy: denyAll });
         const r2 = await drain(s2.prompt('go'));
         expect(JSON.parse(textOf(r2.events))).toEqual([{ outcome: 'selected', optionId: 'r1' }, { outcome: 'cancelled' }]);
+    });
+
+    it('the policy sees every file a call names, beside its own input', async () => {
+        const options = [{ optionId: 'a1', name: 'Allow once', kind: 'allow_once' as const }];
+        const seen: PolicyRequest[] = [];
+        const { agent } = connect({
+            onPrompt: async (api) => {
+                const ask = (toolCall: AcpToolCallUpdate) => api.permission({ toolCall, options });
+                await ask({ toolCallId: '1', title: 'Edit', kind: 'edit', locations: [{ path: '/repo/a' }, { path: '/x/b', line: 3 }] });
+                await ask({ toolCallId: '2', title: 'Edit', kind: 'edit', rawInput: { text: 'x' }, content: [{ type: 'diff', path: '/repo/c', newText: 'x' }], locations: [{ path: '/repo/c' }] });
+                await ask({ toolCallId: '3', title: 'Edit', kind: 'edit', rawInput: { locations: 'mine' }, locations: [{ path: '/repo/d' }] });
+                await ask({ toolCallId: '4', title: 'Edit', kind: 'edit', rawInput: 'patch', locations: [{ path: 'C:\\\\repo\\\\e' }] });
+                // An update leaves out what was announced before.
+                await api.toolCall({ toolCallId: '5', title: 'Remove', name: 'rm', kind: 'delete', status: 'pending', rawInput: { force: true }, locations: [{ path: '/repo/f' }] });
+                await ask({ toolCallId: '5', locations: null });
+                return { stopReason: 'end_turn' };
+            }
+        });
+        const session = await agent.session({ cwd, interactive: false, policy: (r) => (seen.push(r), undefined) });
+        await drain(session.prompt('go'));
+        expect(seen.map((r) => r.input)).toEqual([
+            { locations: [{ path: '/repo/a' }, { path: '/x/b' }] },
+            { text: 'x', locations: [{ path: '/repo/c' }] },
+            { locations: 'mine', toolLocations: [{ path: '/repo/d' }] },
+            { rawInput: 'patch', locations: [{ path: 'C:\\\\repo\\\\e' }] },
+            { force: true, locations: [{ path: '/repo/f' }] }
+        ]);
+        expect(seen[4]).toMatchObject({ toolName: 'rm', category: 'delete' });
+        const policy = firstMatch(denyOutside('/repo'), allowCategories(['edit']));
+        const context: PolicyContext = { sessionId: 's', interactive: false, grants: createGrants(), signal: new AbortController().signal };
+        expect(await policy(seen[0]!, context)).toMatchObject({ outcome: 'deny', message: expect.stringContaining('/x/b') });
+        expect(await policy(seen[1]!, context)).toMatchObject({ outcome: 'allow' });
+        expect(await policy(seen[2]!, context)).toMatchObject({ outcome: 'allow' });
+    });
+
+    it('a session grant covers the files and the command it was given for, and nothing wider than its older form', async () => {
+        const key = (name: string, call: Partial<AcpToolCallUpdate>) => toPermissionKey(name, toPolicyInput({ toolCallId: 'c', ...call }));
+        expect(key('edit', { locations: [{ path: '/repo/a' }] })).toBe('edit:/repo/a');
+        expect(key('edit', { locations: [{ path: '/repo/a' }, { path: '/repo/b' }] })).toBe('edit:["/repo/a","/repo/b"]');
+        expect(key('edit', { rawInput: { path: 'C:\\\\repo\\\\a' } })).toBe('edit:C:\\\\repo\\\\a');
+        expect(key('sh', { rawInput: { command: 'ls', cwd: '/repo' } })).toBe('sh:{"command":"ls","cwd":"/repo"}');
+        expect(key('git', { rawInput: { command: 'git', args: ['log'] } })).not.toBe(key('git', { rawInput: { command: 'git', args: ['push'] } }));
+        expect(key('fetch', { rawInput: { q: 1 } })).toBe('fetch:{"q":1}');
+        expect(key('noop', {})).toBe('noop');
+        // A command never reads as a file of the same name.
+        expect(key('x', { rawInput: { command: '/repo/a' } })).not.toBe(key('x', { rawInput: { path: '/repo/a' } }));
+
+        // A grant kept under the older, wider key matches no longer: the user is asked again.
+        const emitted: string[] = [];
+        const resolved = await resolveRequest(
+            { kind: 'permission', toolName: 'sh', source: 'native', permissionKey: key('sh', { rawInput: { command: 'ls' } }) },
+            { sessionId: 's', interactive: true, grants: createGrants(['sh']), signal: new AbortController().signal, emit: (e) => emitted.push(e.type), awaitClient: async () => ({ type: 'permission', outcome: 'deny', scope: 'once' }) }
+        );
+        expect(emitted).toEqual(['request', 'request-resolved']);
+        expect(resolved.by).toBe('client');
     });
 
     it('cancel() sends session/cancel; the prompt comes back cancelled and open calls are cancelled', async () => {
@@ -492,6 +548,86 @@ describe('acp(): sessions and turns', () => {
         }
     });
 
+    it('fs methods open a file only where its real path is inside the roots; a cwd that is a link works', async () => {
+        const base = await mkdtemp(join(tmpdir(), 'sigx-acp-'));
+        // A junction needs no privilege on Windows; elsewhere the type is ignored.
+        const link = (target: string, path: string) => symlink(target, path, 'junction');
+        try {
+            const [real, other, extra] = ['real', 'other', 'extra'].map((n) => join(base, n)) as [string, string, string];
+            for (const d of [real, other, extra, join(real, 'sub')]) await mkdir(d);
+            await writeFile(join(real, 'a.txt'), 'A', 'utf8');
+            await writeFile(join(other, 'o.txt'), 'O', 'utf8');
+            await writeFile(join(extra, 'e.txt'), 'E', 'utf8');
+            await link(real, join(base, 'cwd'));
+            await link(other, join(real, 'to-other'));
+            await link(join(real, 'sub'), join(real, 'to-sub'));
+            await link(extra, join(base, 'extra-link'));
+            await link(join(other, 'missing'), join(real, 'to-missing'));
+            const results: Record<string, unknown> = {};
+            const { agent } = connect(
+                {
+                    onPrompt: async (api) => {
+                        const attempt = async (name: string, run: () => Promise<unknown>) => {
+                            results[name] = await run().catch((e: Error) => (/outside the session/.test(e.message) ? 'outside' : e.message));
+                        };
+                        await attempt('read', () => api.readFile('a.txt'));
+                        await attempt('read through a link that leaves', () => api.readFile(join('to-other', 'o.txt')));
+                        await attempt('write through a link that leaves', () => api.writeFile(join('to-other', 'new', 'n.txt'), 'x'));
+                        await attempt('write through a link to nowhere', () => api.writeFile('to-missing', 'x'));
+                        await attempt('write below a link to nowhere', () => api.writeFile(join('to-missing', 'n.txt'), 'x'));
+                        await attempt('write through a link that stays', async () => (await api.writeFile(join('to-sub', 'deep', 'n.txt'), 'N'), 'ok'));
+                        await attempt('read an additional directory', () => api.readFile(join(base, 'extra-link', 'e.txt')));
+                        return { stopReason: 'end_turn' };
+                    }
+                },
+                { fs: { read: true, write: true } }
+            );
+            const asked: unknown[] = [];
+            const session = await agent.session({ cwd: join(base, 'cwd'), additionalDirectories: [join(base, 'extra-link')], interactive: false, policy: (r, c) => (asked.push((r.input as { path: string }).path), allowAll(r, c)) });
+            await drain(session.prompt('files'));
+            expect(results).toEqual({
+                read: { content: 'A' },
+                'read through a link that leaves': 'outside',
+                'write through a link that leaves': 'outside',
+                'write through a link to nowhere': 'outside',
+                'write below a link to nowhere': 'outside',
+                'write through a link that stays': 'ok',
+                'read an additional directory': { content: 'E' }
+            });
+            expect(await readFile(join(real, 'sub', 'deep', 'n.txt'), 'utf8')).toBe('N');
+            expect(await readdir(other)).toEqual(['o.txt']);
+            // The policy sees the paths as named, and is not asked about the refused ones.
+            expect(asked).toEqual([join(base, 'cwd', 'a.txt'), join(base, 'cwd', 'to-sub', 'deep', 'n.txt'), join(base, 'extra-link', 'e.txt')]);
+        } finally {
+            await rm(base, { recursive: true, force: true });
+        }
+    });
+
+    it('a path is checked again after the answer', async () => {
+        const base = await mkdtemp(join(tmpdir(), 'sigx-acp-'));
+        try {
+            const [dir, other] = [join(base, 'dir'), join(base, 'other')];
+            await mkdir(join(dir, 'sub'), { recursive: true });
+            await mkdir(other);
+            let result = '';
+            const { agent } = connect({ onPrompt: async (api) => ((result = await api.writeFile(join('sub', 'n.txt'), 'x').then(() => 'written', (e: Error) => e.message)), { stopReason: 'end_turn' }) }, { fs: { write: true } });
+            const session = await agent.session({
+                cwd: dir,
+                interactive: false,
+                policy: async (r, c) => {
+                    await rm(join(dir, 'sub'), { recursive: true });
+                    await symlink(other, join(dir, 'sub'), 'junction');
+                    return allowAll(r, c);
+                }
+            });
+            await drain(session.prompt('write'));
+            expect(result).toMatch(/outside the session's working directory/);
+            expect(await readdir(other)).toEqual([]);
+        } finally {
+            await rm(base, { recursive: true, force: true });
+        }
+    });
+
     it('a session-scoped fs grant covers the file it was approved for, not the whole fence', async () => {
         const dir = await mkdtemp(join(tmpdir(), 'sigx-acp-'));
         try {
@@ -550,6 +686,44 @@ describe('acp(): sessions and turns', () => {
         expect(ext).toEqual(['terminal', 'terminal-exit']);
         expect(events.find((e) => e.type === 'request-resolved')).toMatchObject({ outcome: 'allow' });
     }, 20_000);
+
+    it('a terminal asks with its environment, and a session grant covers that very command only', async () => {
+        const seen: PolicyRequest[] = [];
+        const { agent } = connect(
+            {
+                onPrompt: async (api) => {
+                    const run = (args: string[], env?: { name: string; value: string }[]) => api.request('terminal/create', { command: process.execPath, args, ...(env ? { env } : {}) });
+                    await run(['-e', '1']);
+                    await run(['-e', '1']);
+                    await run(['-e', '2']);
+                    await run(['-e', '1'], [{ name: 'MODE', value: 'x' }]);
+                    return { stopReason: 'end_turn' };
+                }
+            },
+            { terminal: true }
+        );
+        const session = await agent.session({ cwd: process.cwd(), interactive: false, policy: (r) => (seen.push(r), { type: 'permission', outcome: 'allow', scope: 'session' }) });
+        await drain(session.prompt('run'));
+        const base = { command: process.execPath, cwd: process.cwd() };
+        // The second one was answered by the grant.
+        expect(seen.map((r) => r.input)).toEqual([
+            { ...base, args: ['-e', '1'] },
+            { ...base, args: ['-e', '2'] },
+            { ...base, args: ['-e', '1'], env: { MODE: 'x' } }
+        ]);
+    });
+
+    it('an agent that only offers allow_always still gets a yes', async () => {
+        let outcome: unknown;
+        const { agent } = connect({
+            onPrompt: async (api) => {
+                outcome = await api.permission({ toolCall: { toolCallId: 'c', title: 'X' }, options: [{ optionId: 'aa', name: 'Always', kind: 'allow_always' }] });
+                return { stopReason: 'end_turn' };
+            }
+        });
+        await drain((await agent.session({ cwd, policy: allowAll })).prompt('go'));
+        expect(outcome).toEqual({ outcome: 'selected', optionId: 'aa' });
+    });
 
     it('a peer that closes under a session reports process_exited', async () => {
         const { agent, fake } = connect({ onPrompt: async () => ({ stopReason: 'end_turn' }) });

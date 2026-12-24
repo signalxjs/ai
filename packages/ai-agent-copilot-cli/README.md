@@ -34,7 +34,7 @@ await agent.dispose(); // stops the runtime the SDK spawned
 | `send()` … `session.idle` | one turn (`end_turn`; `cancelled` after `cancel()` → `abort()`) |
 | `assistant.message_delta` / `assistant.message`, `assistant.reasoning_delta` / `assistant.reasoning` | text and reasoning parts (a message that was never streamed is delivered whole at its complete event) |
 | `tool.execution_start` / `_progress` / `_partial_result` / `_complete` | `tool-call` (MCP tools as `server/tool`, categories from the name) / `tool-update`; a shell tool's partial output is `coding.terminal` and its completion `coding.terminal-exit` |
-| `onPermissionRequest` — `shell`, `write`, `read`, `url`, `mcp`, `custom-tool`, `memory`, `hook` | `request { kind: 'permission' }` through your policy → `approve-once` / `approve-for-session` (only when the runtime offers it) / `reject` with the policy's message as feedback; a `write` ask carries its diff as `coding.diff` |
+| `onPermissionRequest` — `shell`, `write`, `read`, `url`, `mcp`, `custom-tool`, `memory`, `hook` | `request { kind: 'permission' }` through your policy → `approve-once` (a session grant is remembered by the session, for exactly what was asked) / `reject` with the policy's message as feedback; a `write` ask carries its diff as `coding.diff` |
 | `onUserInputRequest` (`ask_user`) | `request { kind: 'input' }`; the answer goes back as text (`wasFreeform` when it is not one of the choices) |
 | your tools (`SessionOptions.tools`) | declared on the session from `AnyTool.spec` (the JSON Schema as-is), run through `AnyTool.run`; permission comes from the runtime's `custom-tool` ask — the handler asks itself only when nobody asked for that call |
 | `assistant.usage` | `usage { scope: 'turn' }` and `usage { scope: 'session' }` under the shared `Usage` keys (`cacheReadTokens` → `cacheReadInputTokens`, `cacheWriteTokens` → `cacheCreationInputTokens`). Its `cost` is the model's premium-request multiplier, not money, so there is no `costUsd` |
@@ -65,14 +65,17 @@ the runtime's. `copilotCli({ client })` takes a ready `CopilotClient` — or, in
 tests, anything that satisfies `CopilotClientLike` (the SDK's own classes are
 checked against it).
 
+Every session runs in Copilot's `manual` permission mode, in which its requests
+come to your policy. If the runtime can't do that, `session()` fails.
+
 ## Install
 
 ```bash
 npm install @sigx/ai @sigx/ai-agent @sigx/ai-agent-copilot-cli @github/copilot-sdk
 ```
 
-Node only (the SDK spawns a process). The SDK is a peer dependency; it brings
-the runtime with it.
+Node only (the SDK spawns a process). The SDK is a peer dependency (1.0.13 or
+later, 1.x); it brings the runtime with it.
 
 ## Documentation
 

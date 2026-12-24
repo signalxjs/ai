@@ -22,8 +22,10 @@ import type {
     AcpResumeSessionResponse,
     AcpSessionConfigOption,
     AcpSessionModeState,
-    AcpSessionUpdate
+    AcpSessionUpdate,
+    AcpToolCallUpdate
 } from './schema.js';
+import { mergeCall, toPermissionKey, toPolicyInput } from './permission.js';
 import { ACP_AUTH_REQUIRED, ACP_METHODS } from './schema.js';
 import { ACP_NS, createUpdateMapper, toConfigView, toPermissionOutcome, toPromptPart, toStopReason, toUsage, toAcpBlocks } from './stream.js';
 
@@ -48,6 +50,8 @@ interface Current {
     readonly ctx: TurnContext;
     readonly mapper: ReturnType<typeof createUpdateMapper>;
     readonly calls: Map<string, ToolStatus>;
+    /** Tool calls as announced so far — a permission request may leave out what it does not change. */
+    readonly announced: Map<string, AcpToolCallUpdate>;
 }
 
 const TERMINAL: ReadonlySet<ToolStatus> = new Set(['completed', 'failed', 'cancelled', 'denied']);
@@ -216,6 +220,9 @@ export async function openAcpSession(o: OpenAcpSessionOptions): Promise<AgentSes
                     return;
             }
             if (current && !current.driver.ended) {
+                if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
+                    current.announced.set(update.toolCallId, mergeCall(current.announced.get(update.toolCallId), update));
+                }
                 current.mapper.apply(update);
                 return;
             }
@@ -234,19 +241,20 @@ export async function openAcpSession(o: OpenAcpSessionOptions): Promise<AgentSes
         },
         async handlePermission(request: AcpRequestPermissionRequest): Promise<AcpRequestPermissionOutcome> {
             if (!current || current.driver.ended) return { outcome: 'cancelled' };
-            const call = request.toolCall;
+            const call = mergeCall(current.announced.get(request.toolCall.toolCallId), request.toolCall);
             const toolName = call.name ?? call.title ?? call.toolCallId;
-            const location = call.locations?.[0]?.path;
+            const input = toPolicyInput(call);
             const resolved = await current.ctx.resolve({
                 kind: 'permission',
                 callId: call.toolCallId,
                 toolName,
-                ...(call.rawInput !== undefined ? { input: call.rawInput } : {}),
+                ...(input !== undefined ? { input } : {}),
                 ...(call.kind ? { category: call.kind === 'switch_mode' ? 'other' : call.kind } : {}),
                 source: 'native',
                 ...(call.title ? { message: call.title } : {}),
                 options: request.options.map((opt) => ({ id: opt.optionId, label: opt.name, description: opt.kind })),
-                permissionKey: location ? `${toolName}:${location}` : toolName
+                // Under the name the request itself uses: a title it states says more than a name announced earlier.
+                permissionKey: toPermissionKey(request.toolCall.name ?? request.toolCall.title ?? call.toolCallId, input)
             });
             return toPermissionOutcome(resolved.decision, request.options);
         },
@@ -302,7 +310,7 @@ export async function openAcpSession(o: OpenAcpSessionOptions): Promise<AgentSes
                     }
                 };
                 const mapper = createUpdateMapper(tracking, { turnId: driver.turnId });
-                current = { driver, ctx, mapper, calls };
+                current = { driver, ctx, mapper, calls, announced: new Map() };
                 let cancelSent = false;
                 const sendCancel = () => {
                     if (cancelSent) return;

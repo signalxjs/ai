@@ -13,7 +13,7 @@
 import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk';
 import type { TurnContext } from '@sigx/ai-agent';
 import { ASK_USER_QUESTION, parseQuestions, questionOptions, questionsMessage, questionsSchema, toAskAnswers } from './questions.js';
-import { categoryFor, primaryArg, splitToolName, toolAnnotations } from './request.js';
+import { categoryFor, permissionKeyFor, splitToolName, toolAnnotations } from './request.js';
 
 export interface PermissionTarget {
     /** The turn that is running, if any — its `resolve` is the policy entry point. */
@@ -64,7 +64,7 @@ export function createCanUseTool(current: () => PermissionTarget | undefined | P
             ...(annotations ? { annotations } : {}),
             ...(categoryFor(name) !== undefined ? { category: categoryFor(name)! } : {}),
             ...(options.title !== undefined ? { message: options.title } : {}),
-            permissionKey: `${name}:${primaryArg(input)}`
+            permissionKey: permissionKeyFor(rawName, name, source, input)
         });
         const d = resolved.decision;
         if (d.type === 'permission' && d.outcome === 'allow') return { behavior: 'allow', updatedInput: input };

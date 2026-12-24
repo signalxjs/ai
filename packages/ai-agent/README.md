@@ -180,6 +180,12 @@ const reduce = createReducer({ extensions: [codingExtension()] });
 codingState(transcript)?.diffs; // every diff the agent made, tagged with its turn and tool call
 ```
 
+`denyOutside(cwd)` judges the paths a request names. A file tool that names
+none is a question (`'ask'`): a person answers, and a headless session refuses.
+It compares text and never looks at a file system, so a link inside `cwd` that
+leads elsewhere counts as inside, and it does not read commands. It is a rule,
+not a sandbox.
+
 ## Our engine as an agent: `modelAgent`
 
 `modelAgent({ model, models?, tools?, system?, maxSteps?, store?, pricing? })`

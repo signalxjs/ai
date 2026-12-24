@@ -6,6 +6,36 @@ follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-24
+
+### Security
+
+- A policy now sees every file that a write plans, and where a path really
+  leads.
+- A "yes, for the session" covers exactly what was asked. For an MCP tool, it
+  covered every later use, and Copilot could remember more on its own.
+- A session always runs in Copilot's `manual` permission mode, in which its
+  requests come to your policy, a resumed one too. If the runtime can't do that,
+  `session()` fails.
+
+### Changed
+
+- Needs `@github/copilot-sdk` 1.0.13 or later (it was 1.0.0), for the permission
+  mode.
+- The `permissionKey` of a `write` or `read` that names several files has all of
+  them, and that of an MCP tool, a hook or a memory its whole input. A "yes, for
+  the session" covers just that, so users can see more questions than before.
+- An allow is always sent as `approve-once`, never as `approve-for-session`: the
+  session remembers it, and Copilot asks again. `toCopilotDecision` takes only
+  the decision.
+
+### Fixed
+
+- A request to run outside the sandbox says so (`input.sandboxBypass`) and is a
+  question of its own.
+- A policy sees every file a `write` plans, and the file a `read` or `write`
+  resolves to, in `input.paths`.
+
 ## [0.2.3] - 2026-12-23
 
 ### Changed

@@ -29,6 +29,8 @@ export const COPILOT_CLI_NS = 'copilot-cli';
  */
 export interface CopilotSessionLike {
     readonly sessionId: string;
+    /** The runtime's own calls; the adapter sets the permission mode with it. */
+    readonly rpc: { readonly permissions: { setMode(params: { mode: 'manual' }): Promise<{ success: boolean; mode: string; reason?: string }> } };
     send(options: MessageOptions): Promise<string>;
     abort(): Promise<void>;
     setModel(model: string, options?: { reasoningEffort?: ReasoningEffort }): Promise<void>;
