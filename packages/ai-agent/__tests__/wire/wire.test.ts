@@ -895,6 +895,22 @@ describe('serveSession / connectSession', () => {
             expect(seqs(events)).toEqual(upTo(2, 1, served.head.seq));
         });
 
+        it('a subscription that fails while a client catches up fails its stream', async () => {
+            const { session } = await resumed();
+            const failing: AgentSession = {
+                ...session,
+                get ref() {
+                    return session.ref;
+                },
+                subscribe: () =>
+                    (async function* () {
+                        throw new Error('session gone');
+                    })()
+            };
+            const served = serveSession(failing, { agentId: 'mock', capabilities: MOCK_CAPABILITIES });
+            await expect(collect(served.events(START))).rejects.toThrow('session gone');
+        });
+
         it('a client keeps both epochs, is open again, and still reconnects', async () => {
             const { served } = await resumed(memoryEventLog());
             let broken: (() => void) | undefined;
