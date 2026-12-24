@@ -11,10 +11,10 @@
 
 import type { ModelInfo, SessionEvent } from '@github/copilot-sdk';
 import type { AnyTool } from '@sigx/ai';
-import type { AgentSession, ConfigValue, SessionRef, TurnContext, TurnDriver, UnstampedEvent } from '@sigx/ai-agent';
+import type { AgentErrorCode, AgentSession, ConfigValue, SessionRef, TurnContext, TurnDriver, UnstampedEvent } from '@sigx/ai-agent';
 import { AgentError, createEventLog, createSessionCore, toPromptParts, partsText } from '@sigx/ai-agent';
 import { COPILOT_CLI_NS, type CopilotSessionLike, type CopilotCliSessionOptions } from './options.js';
-import { createPermissionHandler, createUserInputHandler, type PermissionTarget } from './permissions.js';
+import { createPermissionHandler, createUserInputHandler, pathNamer, setManualMode, type PermissionTarget } from './permissions.js';
 import { REASONING_EFFORTS, configOptions, type ConfigState } from './request.js';
 import { AGENT_TERMINAL, createTurnMapper, emptyUsage, isChatter, settleSubAgents, type SessionUsage, type SubAgents, type TurnMapper } from './stream.js';
 import { toCopilotTools, type ToolTarget } from './tools.js';
@@ -46,7 +46,7 @@ export interface CopilotSession extends AgentSession {
     /** The SDK session, once created. */
     attach(sdk: CopilotSessionLike): void;
     /** The runtime is gone: fail the running turn. */
-    runtimeClosed(message: string): void;
+    runtimeClosed(message: string, code?: AgentErrorCode): void;
 }
 
 export function createCopilotSession(deps: CopilotSessionDeps): CopilotSession {
@@ -118,12 +118,23 @@ export function createCopilotSession(deps: CopilotSessionDeps): CopilotSession {
                 return false;
         }
     };
+    /** The mode stays `manual` for the whole session: set it back when it changes, or end the session. */
+    const keepManual = (event: SessionEvent) => {
+        if (!sdk || event.type !== 'session.permissions_changed' || event.data.mode === undefined || event.data.mode === 'manual') return;
+        void setManualMode(sdk).catch(async (e: unknown) => {
+            const message = e instanceof Error ? e.message : String(e);
+            if (active) session.runtimeClosed(message, 'protocol_error');
+            else if (!core.closed) core.emit({ type: 'error', code: 'protocol_error', message, recoverable: false });
+            await session.close();
+        });
+    };
     const onEvent = (event: SessionEvent) => {
         if (core.closed) return;
         if (!sdk) {
             early.push(event);
             return;
         }
+        keepManual(event);
         if (track(event)) return;
         if (active) active.mapper.handle(event);
         else if (!isTurnBound(event.type) && !isChatter(event.type)) core.emit({ type: 'ext', ns: COPILOT_CLI_NS, name: event.type, data: event.data ?? null });
@@ -152,7 +163,7 @@ export function createCopilotSession(deps: CopilotSessionDeps): CopilotSession {
             status: (callId, status, detail) => turn.mapper.status(callId, status, detail)
         };
     };
-    const onPermissionRequest = createPermissionHandler(permissionTarget);
+    const onPermissionRequest = createPermissionHandler(permissionTarget, pathNamer(deps.cwd, options.additionalDirectories));
     // A client tool's permission resolves here first; the handler then runs it without asking again.
     const onPermissionRequestTracked: typeof onPermissionRequest = (request, invocation) => {
         if (request.kind === 'custom-tool' && request.toolCallId !== undefined) active?.resolvedCalls.add(request.toolCallId);
@@ -174,7 +185,11 @@ export function createCopilotSession(deps: CopilotSessionDeps): CopilotSession {
         },
         attach(created) {
             sdk = created;
-            for (const e of early.splice(0)) onEvent(e);
+            const events = early.splice(0);
+            // Of the mode only the last word counts: the ones before led to the `manual` just set.
+            const mode = events.filter((e) => e.type === 'session.permissions_changed').at(-1);
+            if (mode) keepManual(mode);
+            for (const e of events) if (e.type !== 'session.permissions_changed') onEvent(e);
         },
         prompt(input, promptOptions) {
             return core.startTurn(input, promptOptions, async (driver, ctx) => {
@@ -251,11 +266,11 @@ export function createCopilotSession(deps: CopilotSessionDeps): CopilotSession {
             await s?.disconnect().catch(() => {});
             deps.onClose(sessionId);
         },
-        runtimeClosed(message) {
+        runtimeClosed(message, code = 'process_exited') {
             const turn = active;
             if (!turn || turn.driver.ended) return;
-            turn.driver.emit({ type: 'error', code: 'process_exited', message, recoverable: false });
-            turn.driver.end({ stopReason: 'error', error: { code: 'process_exited', message } });
+            turn.driver.emit({ type: 'error', code, message, recoverable: false });
+            turn.driver.end({ stopReason: 'error', error: { code, message } });
             active = undefined;
         }
     };

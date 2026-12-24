@@ -328,6 +328,40 @@ describe('useChat tool approval', () => {
         expect(chat.messages[1]!.parts).toEqual([{ type: 'text', text: '{"ok": true}' }]);
     });
 
+    it('regenerate() while awaiting drops the open call and asks again (#228)', async () => {
+        const { model, stream } = approvalStream();
+        const { chat } = mountChat(stream);
+        // What a view reads, on every change: never a call of a message that is gone, no idle in between.
+        const seen: string[] = [];
+        const reader = effect(() => {
+            seen.push(`${chat.status}:${chat.approvals.length}:${chat.messages.length}`);
+        });
+        await chat.send('go');
+        expect(chat.status).toBe('awaiting');
+        const first = chat.messages[1]!.id;
+        seen.length = 0;
+        await chat.regenerate();
+        expect(chat.status).toBe('awaiting');
+        expect(chat.approvals).toHaveLength(1);
+        expect(chat.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+        expect(chat.messages[1]!.id).not.toBe(first);
+        expect(seen[0]).toBe('streaming:0:2');
+        expect(seen.at(-1)).toBe('awaiting:1:2');
+        expect(seen.some((s) => s.startsWith('idle'))).toBe(false);
+        // The second request is the first one again: the dropped call is not in it.
+        expect(model.requests[1]!.messages).toEqual(model.requests[0]!.messages);
+        reader.stop();
+    });
+
+    it('regenerate() with nothing left to answer goes idle in one step', async () => {
+        const { model, stream } = mockStream({});
+        const { chat } = mountChat(stream, { initialMessages: [{ id: 'hello', role: 'assistant', parts: [{ type: 'text', text: 'Hi, ask me something.' }] }] });
+        await chat.regenerate();
+        expect(chat.messages).toHaveLength(0);
+        expect(chat.status).toBe('idle');
+        expect(model.rounds).toBe(0);
+    });
+
     it('send() while awaiting denies the leftovers so the transcript stays whole', async () => {
         const { model, stream } = approvalStream();
         const { chat } = mountChat(stream);

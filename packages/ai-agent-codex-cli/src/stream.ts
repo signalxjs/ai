@@ -54,6 +54,8 @@ export interface TurnOutcome {
 export interface TurnMapper {
     /** Feed a notification that belongs to this turn (or to the thread while this turn runs). */
     notify(method: string, params: unknown): void;
+    /** The files a `fileChange` item of this turn touches, as far as Codex has said: new and old path for a move. Empty when it has not. */
+    changedPaths(itemId: string): readonly string[];
     /** Resolves on `turn/completed`. */
     readonly outcome: Promise<TurnOutcome>;
     /** Mark a tool call's status from a request handler (approval flow). */
@@ -233,6 +235,16 @@ export function createTurnMapper(driver: EventSink, options: TurnMapperOptions):
     /** Calls the policy denied — Codex still reports them `failed`, which must not follow `denied`. */
     const denied = new Set<string>();
     const diffsEmitted = new Set<string>();
+    /** Every path a file change has named, by item id. */
+    const changed = new Map<string, Set<string>>();
+    const noteChanges = (itemId: string, changes: readonly FileUpdateChange[]) => {
+        const paths = changed.get(itemId) ?? new Set<string>();
+        for (const c of changes) {
+            paths.add(c.path);
+            if (c.kind.type === 'update' && c.kind.move_path) paths.add(c.kind.move_path);
+        }
+        changed.set(itemId, paths);
+    };
     /** Spawn calls that already bound their one agent. */
     const spawned = new Set<string>();
     let finalText = '';
@@ -355,6 +367,7 @@ export function createTurnMapper(driver: EventSink, options: TurnMapperOptions):
                 break;
             }
             case 'fileChange': {
+                noteChanges(item.id, item.changes);
                 announceCall(item, 'apply_patch', 'edit', { changes: item.changes.map((c) => ({ path: c.path, kind: c.kind.type })) });
                 if (phase === 'completed') {
                     emitDiffs(item.id, item.changes);
@@ -459,6 +472,7 @@ export function createTurnMapper(driver: EventSink, options: TurnMapperOptions):
             if (status === 'denied') denied.add(callId);
             emit({ type: 'tool-update', callId, status, ...(error !== undefined ? { error } : {}) });
         },
+        changedPaths: (itemId) => [...(changed.get(itemId) ?? [])],
         notify(method, params) {
             switch (method) {
                 case CODEX_METHODS.itemStarted:
@@ -491,6 +505,7 @@ export function createTurnMapper(driver: EventSink, options: TurnMapperOptions):
                 }
                 case CODEX_METHODS.patchUpdated: {
                     const p = params as FileChangePatchUpdatedNotification;
+                    noteChanges(p.itemId, p.changes);
                     if (calls.has(p.itemId)) emitDiffs(p.itemId, p.changes);
                     break;
                 }

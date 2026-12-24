@@ -1,6 +1,6 @@
 {
     "name": "@sigx/ai-agent",
-    "version": "0.2.3",
+    "version": "0.2.4",
     "description": "Agent layer for @sigx/ai — one provider-neutral contract for agent harnesses and our own engine: events, capabilities, policy, sessions, mockAgent",
     "type": "module",
     "main": "./dist/index.js",
