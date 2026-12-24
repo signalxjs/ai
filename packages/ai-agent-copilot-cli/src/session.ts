@@ -14,7 +14,7 @@ import type { AnyTool } from '@sigx/ai';
 import type { AgentSession, ConfigValue, SessionRef, TurnContext, TurnDriver, UnstampedEvent } from '@sigx/ai-agent';
 import { AgentError, createEventLog, createSessionCore, toPromptParts, partsText } from '@sigx/ai-agent';
 import { COPILOT_CLI_NS, type CopilotSessionLike, type CopilotCliSessionOptions } from './options.js';
-import { createPermissionHandler, createUserInputHandler, type PermissionTarget } from './permissions.js';
+import { createPermissionHandler, createUserInputHandler, pathNamer, type PermissionTarget } from './permissions.js';
 import { REASONING_EFFORTS, configOptions, type ConfigState } from './request.js';
 import { AGENT_TERMINAL, createTurnMapper, emptyUsage, isChatter, settleSubAgents, type SessionUsage, type SubAgents, type TurnMapper } from './stream.js';
 import { toCopilotTools, type ToolTarget } from './tools.js';
@@ -152,7 +152,7 @@ export function createCopilotSession(deps: CopilotSessionDeps): CopilotSession {
             status: (callId, status, detail) => turn.mapper.status(callId, status, detail)
         };
     };
-    const onPermissionRequest = createPermissionHandler(permissionTarget);
+    const onPermissionRequest = createPermissionHandler(permissionTarget, pathNamer(deps.cwd, options.additionalDirectories));
     // A client tool's permission resolves here first; the handler then runs it without asking again.
     const onPermissionRequestTracked: typeof onPermissionRequest = (request, invocation) => {
         if (request.kind === 'custom-tool' && request.toolCallId !== undefined) active?.resolvedCalls.add(request.toolCallId);

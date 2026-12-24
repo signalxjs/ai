@@ -44,16 +44,22 @@ export async function approveCommand(params: CommandExecutionRequestApprovalPara
     return { decision: toCodexDecision(resolved.decision, params.availableDecisions) };
 }
 
-export async function approveFileChange(params: FileChangeRequestApprovalParams, resolve: Resolve): Promise<FileChangeRequestApprovalResponse> {
+/**
+ * `paths` are the files of the `fileChange` item; Codex's request does not name
+ * them itself. The grant key covers exactly what is named; a change that names
+ * nothing has no key, so an answer to it is never remembered.
+ */
+export async function approveFileChange(params: FileChangeRequestApprovalParams, resolve: Resolve, paths: readonly string[] = []): Promise<FileChangeRequestApprovalResponse> {
+    const named = [...(params.grantRoot ? [params.grantRoot] : []), ...paths];
     const resolved = await resolve({
         kind: 'permission',
         callId: params.itemId,
         toolName: 'apply_patch',
-        input: params.grantRoot ? { grantRoot: params.grantRoot } : {},
+        input: { ...(params.grantRoot ? { grantRoot: params.grantRoot } : {}), ...(paths.length ? { paths: [...paths] } : {}) },
         category: 'edit',
         source: 'native',
         ...(params.reason ? { message: params.reason } : {}),
-        permissionKey: params.grantRoot ? `apply_patch:${params.grantRoot}` : 'apply_patch'
+        ...(named.length ? { permissionKey: `apply_patch:${params.grantRoot && !paths.length ? params.grantRoot : JSON.stringify(named)}` } : {})
     });
     return { decision: toCodexDecision(resolved.decision) };
 }

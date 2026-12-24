@@ -11,9 +11,11 @@
  * again.
  */
 
+import { realpathSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 import type { PermissionHandler, PermissionRequest, PermissionRequestResult } from '@github/copilot-sdk';
 import type { Decision, PolicyRequest, TurnContext } from '@sigx/ai-agent';
-import { codingEvent } from '@sigx/ai-agent/coding';
+import { codingEvent, isWithin } from '@sigx/ai-agent/coding';
 import type { UnstampedEvent } from '@sigx/ai-agent';
 import type { UserInputHandler } from './options.js';
 
@@ -27,8 +29,32 @@ export interface PermissionTarget {
     emit(event: UnstampedEvent): void;
 }
 
-/** The policy request for one of Copilot's permission asks. */
-export function toPolicyRequest(request: PermissionRequest): PolicyRequest {
+/**
+ * The runtime reports real paths beside the ones it was given. Where a session
+ * folder is itself a link, a real path inside it is written the way the app
+ * named that folder, so a policy compares like with like.
+ */
+export function pathNamer(cwd: string, additionalDirectories: readonly string[] = []): (path: string) => string {
+    const roots = [cwd, ...additionalDirectories].flatMap((root) => {
+        const named = resolve(cwd, root);
+        try {
+            const real = realpathSync(named);
+            return real === named ? [] : [{ named, real }];
+        } catch {
+            return []; // Not on this machine: nothing to translate.
+        }
+    });
+    return (path) => {
+        const root = roots.find((r) => isWithin(path, r.real));
+        return root ? join(root.named, relative(root.real, path)) : path;
+    };
+}
+
+/** `tool:path` for one file, all of them otherwise — a grant for one never covers another. */
+const keyOf = (tool: string, paths: readonly string[]) => `${tool}:${paths.length === 1 ? paths[0] : JSON.stringify(paths)}`;
+
+/** The policy request for one of Copilot's permission asks. `name` translates the real paths the runtime reports (`pathNamer`). */
+export function toPolicyRequest(request: PermissionRequest, name: (path: string) => string = (path) => path): PolicyRequest {
     const callId = request.toolCallId !== undefined ? { callId: request.toolCallId } : {};
     switch (request.kind) {
         case 'shell':
@@ -42,19 +68,38 @@ export function toPolicyRequest(request: PermissionRequest): PolicyRequest {
                 message: request.warning ?? request.intention,
                 permissionKey: `shell:${request.fullCommandText}`
             };
-        case 'write':
+        case 'write': {
+            // One ask can plan several files; `fileName` is only the first.
+            const files = new Set([request.fileName]);
+            for (const edit of request.fileEdits ?? []) for (const side of [edit.before, edit.after]) if (side) files.add(name(side.path));
+            if (request.resolvedPath !== undefined) files.add(name(request.resolvedPath));
+            const [, ...more] = files;
             return {
                 kind: 'permission',
                 ...callId,
                 toolName: 'write',
-                input: { path: request.fileName, diff: request.diff, intention: request.intention },
+                input: { path: request.fileName, ...(more.length ? { paths: more } : {}), diff: request.diff, intention: request.intention },
                 category: 'edit',
                 source: 'native',
                 message: request.intention,
-                permissionKey: `write:${request.fileName}`
+                permissionKey: keyOf('write', [...files])
             };
-        case 'read':
-            return { kind: 'permission', ...callId, toolName: 'read', input: { path: request.path, intention: request.intention }, category: 'read', source: 'native', message: request.intention, permissionKey: `read:${request.path}` };
+        }
+        case 'read': {
+            const files = new Set([request.path]);
+            if (request.resolvedPath !== undefined) files.add(name(request.resolvedPath));
+            const [, ...more] = files;
+            return {
+                kind: 'permission',
+                ...callId,
+                toolName: 'read',
+                input: { path: request.path, ...(more.length ? { paths: more } : {}), intention: request.intention },
+                category: 'read',
+                source: 'native',
+                message: request.intention,
+                permissionKey: keyOf('read', [...files])
+            };
+        }
         case 'url':
             return { kind: 'permission', ...callId, toolName: 'fetch', input: { url: request.url, intention: request.intention }, category: 'fetch', source: 'native', message: request.intention, permissionKey: `fetch:${request.url}` };
         case 'mcp':
@@ -90,11 +135,11 @@ export function toCopilotDecision(decision: Decision, canOfferSessionApproval = 
     return { kind: 'reject', feedback: 'The turn was cancelled.' };
 }
 
-export function createPermissionHandler(current: () => PermissionTarget | undefined): PermissionHandler {
+export function createPermissionHandler(current: () => PermissionTarget | undefined, name?: (path: string) => string): PermissionHandler {
     return async (request) => {
         const target = current();
         if (!target) return { kind: 'user-not-available' };
-        const policy = toPolicyRequest(request);
+        const policy = toPolicyRequest(request, name);
         if (request.toolCallId !== undefined) target.announce(request.toolCallId, policy.toolName ?? request.kind, policy.input);
         // A write shows its diff before it happens; the transcript gets it either way.
         if (request.kind === 'write' && request.diff) {

@@ -27,6 +27,7 @@ import type {
     AcpWriteTextFileRequest
 } from './schema.js';
 import { ACP_METHODS } from './schema.js';
+import { realTarget } from './real-path.js';
 import { ACP_NS } from './stream.js';
 
 /** What the client handlers need from a session. */
@@ -84,6 +85,21 @@ function fence(runtime: AcpSessionRuntime, path: string): string {
     return absolute;
 }
 
+/**
+ * `fence`, for a path we are about to use: where it really leads must lie
+ * inside a root too. The roots are resolved the same way, so a `cwd` that is
+ * itself a link works. Returns the named path (what the policy and the user
+ * see) and the real one (what gets opened).
+ */
+async function fenceReal(runtime: AcpSessionRuntime, path: string): Promise<{ readonly absolute: string; readonly real: string }> {
+    const absolute = fence(runtime, path);
+    const [real, ...roots] = await Promise.all([absolute, ...runtime.roots.map((root) => resolve(runtime.cwd, root))].map(realTarget));
+    if (real === undefined || !roots.some((root) => root !== undefined && isWithin(real, root))) {
+        throw new JsonRpcError(JSON_RPC.INVALID_PARAMS, `[sigx ai-agent-acp] "${path}" is outside the session's working directory`);
+    }
+    return { absolute, real };
+}
+
 /** A policy denial is an invalid request from the agent's point of view — never the auth-required code. */
 async function guard(runtime: AcpSessionRuntime, request: PolicyRequest): Promise<void> {
     const { allowed, message } = await runtime.authorize(request);
@@ -114,9 +130,11 @@ export function registerClientMethods(peer: JsonRpcPeer, options: ClientMethodOp
         peer.onRequest<AcpReadTextFileRequest, AcpReadTextFileResponse>(
             ACP_METHODS.fsReadTextFile,
             withSession(options, async (runtime, params) => {
-                const path = fence(runtime, params.path);
+                const { absolute: path } = await fenceReal(runtime, params.path);
                 await guard(runtime, { kind: 'permission', toolName: 'fs/read_text_file', input: { path }, category: 'read', source: 'client', permissionKey: `fs/read_text_file:${path}` });
-                const text = await readFile(path, 'utf8');
+                // Again after the answer, which may have taken a while.
+                const { real } = await fenceReal(runtime, params.path);
+                const text = await readFile(real, 'utf8');
                 if (params.line == null && params.limit == null) return { content: text };
                 const lines = text.split('\n');
                 const start = Math.max(0, (params.line ?? 1) - 1);
@@ -130,10 +148,11 @@ export function registerClientMethods(peer: JsonRpcPeer, options: ClientMethodOp
         peer.onRequest<AcpWriteTextFileRequest, null>(
             ACP_METHODS.fsWriteTextFile,
             withSession(options, async (runtime, params) => {
-                const path = fence(runtime, params.path);
+                const { absolute: path } = await fenceReal(runtime, params.path);
                 await guard(runtime, { kind: 'permission', toolName: 'fs/write_text_file', input: { path }, category: 'edit', source: 'client', permissionKey: `fs/write_text_file:${path}` });
-                await mkdir(dirname(path), { recursive: true });
-                await writeFile(path, params.content, 'utf8');
+                const { real } = await fenceReal(runtime, params.path);
+                await mkdir(dirname(real), { recursive: true });
+                await writeFile(real, params.content, 'utf8');
                 return null;
             })
         );
@@ -144,7 +163,7 @@ export function registerClientMethods(peer: JsonRpcPeer, options: ClientMethodOp
         peer.onRequest<AcpCreateTerminalRequest, AcpCreateTerminalResponse>(
             ACP_METHODS.terminalCreate,
             withSession(options, async (runtime, params) => {
-                const cwd = fence(runtime, params.cwd ?? runtime.cwd);
+                const { absolute: cwd } = await fenceReal(runtime, params.cwd ?? runtime.cwd);
                 await guard(runtime, {
                     kind: 'permission',
                     toolName: 'terminal/create',
@@ -153,6 +172,7 @@ export function registerClientMethods(peer: JsonRpcPeer, options: ClientMethodOp
                     source: 'client',
                     permissionKey: `terminal/create:${params.command}`
                 });
+                await fenceReal(runtime, cwd);
                 const exe = await resolveExecutable(params.command, { cwd });
                 const extra: Record<string, string> = {};
                 for (const v of params.env ?? []) extra[v.name] = v.value;

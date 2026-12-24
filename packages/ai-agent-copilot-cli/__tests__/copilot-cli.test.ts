@@ -1,12 +1,15 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
+import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { defineTool, type JsonSchema, type StandardSchemaV1 } from '@sigx/ai';
 import { allowAll, denyAll, createTranscript, createReducer, type AgentEvent, type AgentSession, type AgentTurn, type SessionRef } from '@sigx/ai-agent';
 import { codingExtension, codingState } from '@sigx/ai-agent/coding';
 import { checkEventInvariants } from '@sigx/ai-agent/testing';
 import { copilotCli, COPILOT_CLI_CAPABILITIES, COPILOT_CLI_NS, configOptions, toClientOptions, toErrorCode, toPolicyRequest, toCopilotDecision, answerText, toModelValues, toUsage } from '@sigx/ai-agent-copilot-cli';
 import { fakeClient, say, MODELS, type TurnProgram, type FakeClientOptions } from './fake-client';
+import { pathNamer } from '../src/permissions';
 
 function schema<T>(check: (v: unknown) => v is T, json: JsonSchema): StandardSchemaV1<T, T> {
     return { '~standard': { version: 1, vendor: 'test', validate: (v) => (check(v) ? { value: v } : { issues: [{ message: 'invalid' }] }), jsonSchema: { input: () => json, output: () => json } } };
@@ -226,6 +229,31 @@ describe('@sigx/ai-agent-copilot-cli', () => {
             expect(toPolicyRequest({ kind: 'memory', fact: 'likes tabs' })).toMatchObject({ toolName: 'memory', category: 'other', permissionKey: 'memory' });
             expect(toPolicyRequest({ kind: 'hook', toolName: 'lint', hookMessage: 'run lint' })).toMatchObject({ toolName: 'lint', category: 'other', message: 'run lint' });
             expect(toPolicyRequest({ kind: 'factory' } as never)).toMatchObject({ toolName: 'factory', category: 'other' });
+        });
+
+        it('a write names every file it plans, a read the file it resolves to', () => {
+            const base = { diff: '', intention: 'edit', canOfferSessionApproval: true };
+            const file = (path: string) => ({ path, content: '' });
+            const two = toPolicyRequest({ kind: 'write', fileName: '/repo/a', ...base, fileEdits: [{ before: file('/repo/a'), after: file('/x/b') }, { after: file('/repo/c') }] });
+            expect(two).toMatchObject({ input: { path: '/repo/a', paths: ['/x/b', '/repo/c'] }, permissionKey: 'write:["/repo/a","/x/b","/repo/c"]' });
+            expect(toPolicyRequest({ kind: 'write', fileName: '/repo/a', ...base, fileEdits: [{ after: file('/repo/a') }] })).toMatchObject({ permissionKey: 'write:/repo/a' });
+            const read = toPolicyRequest({ kind: 'read', path: '/repo/link', intention: 'look', resolvedPath: '/x/file' });
+            expect(read).toMatchObject({ input: { path: '/repo/link', paths: ['/x/file'] }, permissionKey: 'read:["/repo/link","/x/file"]' });
+            expect(toPolicyRequest({ kind: 'read', path: '/repo/a', intention: 'look', resolvedPath: '/repo/a' })).toMatchObject({ permissionKey: 'read:/repo/a' });
+        });
+
+        it('a real path inside a linked folder is written the way the app named the folder', async () => {
+            const base = await realpath(await mkdtemp(join(tmpdir(), 'sigx-cp-')));
+            try {
+                await mkdir(join(base, 'real', 'src'), { recursive: true });
+                await symlink(join(base, 'real'), join(base, 'cwd'), 'junction');
+                const name = pathNamer(join(base, 'cwd'));
+                expect(name(join(base, 'real', 'src', 'a.ts'))).toBe(join(base, 'cwd', 'src', 'a.ts'));
+                expect(name(join(base, 'other'))).toBe(join(base, 'other'));
+                expect(pathNamer(join(base, 'gone'))(join(base, 'real'))).toBe(join(base, 'real'));
+            } finally {
+                await rm(base, { recursive: true, force: true });
+            }
         });
 
         it('turns decisions into Copilot’s: once, for the session (only when offered), reject with feedback, cancel', () => {

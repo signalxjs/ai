@@ -81,7 +81,7 @@ const agent = acp({ ...cursor(), fs: { read: true, write: true }, terminal: true
 
 1. The path (or the terminal's `cwd`) must lie inside the session's `cwd` or
    `additionalDirectories` — `denyOutside` semantics, Windows drives and UNC
-   shares included.
+   shares included — and so must its real path, links and junctions resolved.
 2. The session policy is asked like for any tool: `fs/read_text_file`
    (`category: 'read'`), `fs/write_text_file` (`edit`), `terminal/create`
    (`execute`), all `source: 'client'`. The `permissionKey` names the target

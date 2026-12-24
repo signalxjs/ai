@@ -4,8 +4,8 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineTool, type JsonSchema, type StandardSchemaV1 } from '@sigx/ai';
-import { allowAll, denyAll, createTranscript, createReducer, agentMessages, spawnedAgent, type AgentEvent, type Decision, type SessionRef } from '@sigx/ai-agent';
-import { codingExtension, codingState } from '@sigx/ai-agent/coding';
+import { allowAll, denyAll, createGrants, createTranscript, firstMatch, createReducer, agentMessages, spawnedAgent, type AgentEvent, type Decision, type PolicyContext, type PolicyRequest, type SessionRef } from '@sigx/ai-agent';
+import { allowCategories, codingExtension, codingState, denyOutside } from '@sigx/ai-agent/coding';
 import { checkEventInvariants } from '@sigx/ai-agent/testing';
 import { resolveExecutable } from '@sigx/ai-agent-node';
 import { codexCli, CODEX_CLI_CAPABILITIES, toErrorCode } from '@sigx/ai-agent-codex-cli';
@@ -729,6 +729,39 @@ describe('@sigx/ai-agent-codex-cli', () => {
         expect(diffs[0]).toMatchObject({ ns: 'coding', parentCallId: 'fc1', data: { path: 'src/a.ts', unifiedDiff: '--- a\n+++ b\n' } });
         expect(events.find((e) => e.type === 'ext' && e.name === 'files-changed')).toMatchObject({ data: { paths: ['src/a.ts', 'src/new.ts'] } });
         expect(updates(events, 'fc1')).toEqual(['pending', 'in_progress', 'completed']);
+    });
+
+    it('a file change asks with the paths of its item, and is granted for exactly those', async () => {
+        const update = (path: string, move_path: string | null = null) => ({ path, kind: { type: 'update' as const, move_path }, diff: '' });
+        const decisions: string[] = [];
+        const fake = fakeAppServer({
+            onTurn: async (ctx) => {
+                const ask = async (itemId: string, extra: object = {}) => decisions.push((await ctx.request<{ decision: string }>('item/fileChange/requestApproval', { threadId: ctx.threadId, turnId: ctx.turnId, itemId, ...extra })).decision);
+                await ctx.item({ type: 'fileChange', id: 'f1', changes: [update('/repo/a', '/x/a'), update('/repo/b')], status: 'inProgress' }, 'started');
+                await ask('f1');
+                await ctx.item({ type: 'fileChange', id: 'f2', changes: [], status: 'inProgress' }, 'started');
+                await ctx.notify('item/fileChange/patchUpdated', { threadId: ctx.threadId, turnId: ctx.turnId, itemId: 'f2', changes: [update('/repo/a')] });
+                await ask('f2');
+                await ask('f2');
+                await ask('unknown');
+                await ask('unknown', { grantRoot: '/x' });
+                await ctx.complete();
+            }
+        });
+        const seen: PolicyRequest[] = [];
+        const session = await codexCli({ transport: fake.transport }).session({ cwd: '/repo', interactive: false, policy: (r) => (seen.push(r), { type: 'permission', outcome: 'allow', scope: 'session' }) });
+        await drain(session.prompt('edit'));
+        // The second ask for f2 was answered by the grant; the one that names nothing is never remembered.
+        expect(seen.map((r) => [r.input, r.permissionKey])).toEqual([
+            [{ paths: ['/repo/a', '/x/a', '/repo/b'] }, 'apply_patch:["/repo/a","/x/a","/repo/b"]'],
+            [{ paths: ['/repo/a'] }, 'apply_patch:["/repo/a"]'],
+            [{}, undefined],
+            [{ grantRoot: '/x' }, 'apply_patch:/x']
+        ]);
+        expect(decisions).toHaveLength(5);
+        const context: PolicyContext = { sessionId: 's', interactive: false, grants: createGrants(), signal: new AbortController().signal };
+        const policy = firstMatch(denyOutside('/repo'), allowCategories(['edit']));
+        expect(await Promise.all(seen.map((r) => policy(r, context)))).toMatchObject([{ outcome: 'deny' }, { outcome: 'allow' }, 'ask', { outcome: 'deny' }]);
     });
 
     it('dynamic tool calls run the client tool through the policy; failures and denials come back as success: false', async () => {

@@ -6,6 +6,22 @@ follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The `permissionKey` of a permission request names everything the call names:
+  the command and all its files, or the whole input when it has neither. A
+  "yes, for the session" covers just that, so users can see more questions than
+  before.
+
+### Fixed
+
+- A policy sees every file a permission request names: all `locations` and the
+  paths of its diffs are in the request's `input`, beside the agent's own
+  fields. What the request leaves out is taken from the tool call announced
+  before it.
+- `fs` and `terminal` use the real path of a file or folder when they check that
+  it is inside the session's directories. A `cwd` that is itself a link works.
+
 ## [0.2.3] - 2026-12-23
 
 ### Changed

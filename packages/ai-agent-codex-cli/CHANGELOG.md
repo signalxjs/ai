@@ -6,6 +6,17 @@ follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The `permissionKey` of a file change names its files (it was `apply_patch` for
+  every change), so a "yes, for the session" covers just those and users can see
+  more questions than before. A change that names no file has no key.
+
+### Fixed
+
+- A policy sees the files of a file change: `input.paths` has the paths of the
+  item, both the old and the new one for a move.
+
 ## [0.2.3] - 2026-12-23
 
 ### Changed

@@ -6,6 +6,16 @@ follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The `permissionKey` of a `write` or `read` that names several files has all of
+  them, so a "yes, for the session" covers just those.
+
+### Fixed
+
+- A policy sees every file a `write` plans, and the file a `read` or `write`
+  resolves to, in `input.paths`.
+
 ## [0.2.3] - 2026-12-23
 
 ### Changed
