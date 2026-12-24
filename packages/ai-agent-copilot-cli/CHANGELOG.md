@@ -14,6 +14,8 @@ follow [SemVer](https://semver.org/).
   leads.
 - A "yes, for the session" covers exactly what was asked. For an MCP tool, it
   covered every later use, and Copilot could remember more on its own.
+- A session always runs in the permission mode in which Copilot's requests come
+  to your policy.
 
 ### Changed
 
