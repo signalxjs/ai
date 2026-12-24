@@ -14,13 +14,14 @@ follow [SemVer](https://semver.org/).
   leads.
 - A "yes, for the session" covers exactly what was asked. For an MCP tool, it
   covered every later use, and Copilot could remember more on its own.
-- A session always runs in the permission mode in which Copilot's requests come
-  to your policy.
+- A session always runs in Copilot's `manual` permission mode, in which its
+  requests come to your policy, a resumed one too. If the runtime can't do that,
+  `session()` fails.
 
 ### Changed
 
 - Needs `@github/copilot-sdk` 1.0.13 or later (it was 1.0.0), for the permission
-  mode below.
+  mode.
 - The `permissionKey` of a `write` or `read` that names several files has all of
   them, and that of an MCP tool, a hook or a memory its whole input. A "yes, for
   the session" covers just that, so users can see more questions than before.
@@ -30,8 +31,6 @@ follow [SemVer](https://semver.org/).
 
 ### Fixed
 
-- A session always starts in Copilot's `manual` permission mode, a resumed one
-  too, and stays in it. If the runtime can't do that, `session()` fails.
 - A request to run outside the sandbox says so (`input.sandboxBypass`) and is a
   question of its own.
 - A policy sees every file a `write` plans, and the file a `read` or `write`
