@@ -107,16 +107,20 @@ export function useChat(options: UseChatOptions): Chat {
      * placeholder; a RESUMED turn (after approvals) streams onto the existing
      * last assistant message — the server re-announces its id, so `start` is
      * a no-op and the new results land on the parts the user decided.
+     * `prepare` changes the transcript for it, in the same update as the new
+     * status: the view never sees one without the other.
      */
-    async function run(resume = false): Promise<void> {
+    async function run(resume = false, prepare?: () => void): Promise<void> {
         stopCurrent();
         const id = seq;
 
-        // Plain (unproxied) copies go on the wire; the proxied transcript is
-        // what the view reads.
-        const wire = untrack(() => messages.map(cloneMessage));
+        let wire: UIMessage[] = [];
         untrack(() =>
             batch(() => {
+                prepare?.();
+                // Plain (unproxied) copies go on the wire; the proxied transcript is
+                // what the view reads.
+                wire = messages.map(cloneMessage);
                 if (!resume) messages.push(createMessage('assistant'));
                 state.activeIndex = messages.length - 1;
                 state.status = 'streaming';
@@ -240,15 +244,15 @@ export function useChat(options: UseChatOptions): Chat {
     }
 
     async function regenerate(): Promise<void> {
-        stopCurrent();
-        untrack(() => {
+        const dropReply = () => {
             while (messages.length && messages[messages.length - 1]!.role === 'assistant') messages.pop();
-        });
-        if (untrack(() => messages.length) === 0) {
-            untrack(() => batch(() => { state.status = 'idle'; state.activeIndex = -1; }));
+        };
+        if (untrack(() => messages.every((m) => m.role === 'assistant'))) {
+            stopCurrent();
+            untrack(() => batch(() => { dropReply(); state.status = 'idle'; state.activeIndex = -1; }));
             return;
         }
-        await run();
+        await run(false, dropReply);
     }
 
     function reset(): void {
