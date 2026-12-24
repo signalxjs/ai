@@ -1,22 +1,22 @@
 /**
  * `copilotCli()` — GitHub Copilot CLI as an `Agent`, on the official
- * `@github/copilot-sdk`.
+ * `@microsoft/copilot-sdk`.
  *
  * One `CopilotClient` (one runtime process, spawned by the SDK) per agent,
  * started lazily on the first session; each session is a Copilot session
  * with `onEvent`, the permission handlers and the client tools wired to our
  * session before the runtime says a word. The adapter never collects or
  * stores credentials — the CLI's own login is the user's business, and a
- * `gitHubToken` goes straight to the runtime's environment.
+ * `gitHubToken` goes straight to the SDK.
  */
 
-import type { CopilotClientOptions, ModelInfo, SessionConfig } from '@github/copilot-sdk';
+import type { CopilotClientOptions, Model } from '@microsoft/copilot-sdk';
 import type { AnyTool } from '@sigx/ai';
 import type { Agent, AgentCapabilities, ConfigValue, SessionSummary } from '@sigx/ai-agent';
 import { AgentError, capabilities } from '@sigx/ai-agent';
 import type { CopilotClientLike, CopilotCliOptions, CopilotCliSessionOptions } from './options.js';
 import { setManualMode } from './permissions.js';
-import { toClientOptions, toModelValues, toSessionConfig } from './request.js';
+import { toClientOptions, toModelValues, toRuntimeOptions, toSessionOptions } from './request.js';
 import { createCopilotSession, type CopilotSession } from './session.js';
 
 export const COPILOT_CLI_CAPABILITIES: AgentCapabilities = capabilities({
@@ -46,7 +46,7 @@ interface Connection {
     readonly client: CopilotClientLike;
     readonly owned: boolean;
     readonly authenticated: boolean;
-    readonly models: ModelInfo[];
+    readonly models: Model[];
 }
 
 export interface CopilotCliAgent extends Agent<CopilotCliSessionOptions> {
@@ -69,7 +69,7 @@ export function copilotCli(options: CopilotCliOptions = {}): CopilotCliAgent {
                 throw new AgentError('process_exited', `[sigx ai-agent-copilot-cli] the Copilot runtime did not start: ${e instanceof Error ? e.message : String(e)}`, false, { cause: e });
             }
             const status = await client.getAuthStatus().catch(() => ({ isAuthenticated: false }));
-            const models = status.isAuthenticated ? await client.listModels().catch((): ModelInfo[] => []) : [];
+            const models = status.isAuthenticated ? await client.listModels().catch((): Model[] => []) : [];
             return { client, owned: !options.client, authenticated: status.isAuthenticated, models };
         })().catch((e: unknown) => {
             connecting = undefined;
@@ -103,13 +103,7 @@ export function copilotCli(options: CopilotCliOptions = {}): CopilotCliAgent {
                 sessions.delete(closedId);
             }
         });
-        const config: SessionConfig = {
-            ...toSessionConfig(sessionOptions),
-            ...(tools.length ? { tools: session.hooks.tools } : {}),
-            onEvent: session.hooks.onEvent,
-            onPermissionRequest: session.hooks.onPermissionRequest,
-            onUserInputRequest: session.hooks.onUserInputRequest
-        };
+        const config = toSessionOptions(sessionOptions, session.hooks);
         sessions.set(sessionId, session);
         try {
             const sdk = resume ? await conn.client.resumeSession(sessionId, config) : await conn.client.createSession({ ...config, sessionId });
@@ -157,14 +151,16 @@ export function copilotCli(options: CopilotCliOptions = {}): CopilotCliAgent {
 
 /** The SDK client for these options; the SDK is loaded on first use so a missing peer is a thrown `AgentError`, not a crash at import. */
 async function createClient(options: CopilotCliOptions): Promise<CopilotClientLike> {
-    let sdk: typeof import('@github/copilot-sdk');
+    let sdk: typeof import('@microsoft/copilot-sdk');
     try {
-        sdk = await import('@github/copilot-sdk');
+        sdk = await import('@microsoft/copilot-sdk');
     } catch (e) {
-        throw new AgentError('protocol_error', '[sigx ai-agent-copilot-cli] @github/copilot-sdk is not installed — `npm i @github/copilot-sdk` (it bundles the Copilot CLI runtime)', false, { cause: e });
+        throw new AgentError('protocol_error', '[sigx ai-agent-copilot-cli] @microsoft/copilot-sdk is not installed — `npm i @microsoft/copilot-sdk` (it bundles the Copilot CLI runtime)', false, { cause: e });
     }
     const clientOptions: CopilotClientOptions = {
-        connection: sdk.RuntimeConnection.forStdio(options.cliPath !== undefined ? { path: options.cliPath } : {}),
+        // A process of its own: by default the SDK runs the runtime inside ours,
+        // where a crash would end the app.
+        runtime: sdk.RuntimeConnection.forSpawnedStdio(toRuntimeOptions(options)),
         ...toClientOptions(options)
     };
     return new sdk.CopilotClient(clientOptions);

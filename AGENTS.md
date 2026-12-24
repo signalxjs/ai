@@ -217,7 +217,7 @@ products (Copilot CLI *and* the cloud coding agent; Codex CLI *and* Codex
 cloud). A bare vendor word would be wrong the moment the second one lands, so
 add the qualifier the product's own users say — `-cli` — unless the product
 name is already unambiguous (`claude-code` is; `copilot` is not). Name by the
-product, never by the SDK we link against: `@github/copilot-sdk` *is* the
+product, never by the SDK we link against: `@microsoft/copilot-sdk` *is* the
 Copilot CLI, and SDK names move under us (`@anthropic-ai/claude-code` →
 `@anthropic-ai/claude-agent-sdk`). Transport is an option inside the package,
 not a name.
@@ -340,7 +340,7 @@ The agent's default `id` and its `ext` namespace use that same string
   @sigx/ai-agent-codex-cli codex:generate` regenerates the full types with an
   installed Codex CLI.
 - `packages/ai-agent-copilot-cli` → `@sigx/ai-agent-copilot-cli` — **experimental**,
-  GitHub Copilot CLI as an `Agent` on the official `@github/copilot-sdk`
+  GitHub Copilot CLI as an `Agent` on the official `@microsoft/copilot-sdk`
   (peer, literal range; the SDK spawns its bundled runtime itself, so no
   `@sigx/ai-agent-node`). Layout `options ← request ← permissions ← tools ←
   stream ← session ← provider ← index`: one `CopilotClient` per agent, one

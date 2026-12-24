@@ -6,7 +6,7 @@
  * client tools through their SDK handlers (`ctx.callTool`).
  */
 
-import type { GetAuthStatusResponse, ModelInfo, PermissionMode, PermissionRequest, PermissionRequestResult, ResumeSessionConfig, SessionConfig, SessionEvent, SessionListFilter, SessionMetadata, ToolResultObject } from '@github/copilot-sdk';
+import type { GetAuthStatusResponse, Model, PermissionMode, PermissionRequest, PermissionRequestResult, ResumeSessionOptions, CreateSessionOptions, SessionEvent, SessionListFilter, SessionMetadata, ToolResultObject } from '@microsoft/copilot-sdk';
 import type { CopilotClientLike, CopilotSessionLike, UserInputHandler } from '../src/options';
 
 type EventOf<T extends SessionEvent['type']> = Extract<SessionEvent, { type: T }>;
@@ -48,7 +48,7 @@ export type TurnProgram = (ctx: FakeTurnContext) => Promise<void> | void;
 export interface FakeClientOptions {
     /** What `getAuthStatus` says. Default authenticated. */
     readonly auth?: Partial<GetAuthStatusResponse>;
-    readonly models?: ModelInfo[];
+    readonly models?: Model[];
     /** The model `session.start` announces when the config names none. Default `gpt-5`. */
     readonly defaultModel?: string;
     readonly listed?: SessionMetadata[];
@@ -69,7 +69,7 @@ export interface FakeClientOptions {
 }
 
 export interface FakeSession extends CopilotSessionLike {
-    readonly config: SessionConfig | ResumeSessionConfig;
+    readonly config: CreateSessionOptions | ResumeSessionOptions;
     readonly resumed: boolean;
     readonly sends: string[];
     readonly aborts: number;
@@ -77,6 +77,8 @@ export interface FakeSession extends CopilotSessionLike {
     readonly disconnects: number;
     readonly mode: PermissionMode;
     readonly model: string;
+    /** The mode no longer holds, until it is set again. */
+    loseMode(): void;
     /** Deliver an event from outside a program (a model change, a shutdown, …). */
     emit<T extends SessionEvent['type']>(type: T, data: DataOf<T>): void;
 }
@@ -88,7 +90,7 @@ export interface FakeClient {
     readonly stops: number;
 }
 
-export const MODELS: ModelInfo[] = [
+export const MODELS: Model[] = [
     { id: 'gpt-5', name: 'GPT-5', capabilities: { supports: { vision: true, reasoningEffort: true }, limits: { max_context_window_tokens: 200_000 } }, policy: { state: 'enabled', terms: '' }, supportedReasoningEfforts: ['low', 'medium', 'high'], defaultReasoningEffort: 'medium' },
     { id: 'claude-sonnet-4.5', name: 'Claude Sonnet 4.5', capabilities: { supports: { vision: true, reasoningEffort: false }, limits: { max_context_window_tokens: 200_000 } }, policy: { state: 'enabled', terms: '' } },
     { id: 'o3-mini', name: 'o3-mini', capabilities: { supports: { vision: false, reasoningEffort: true }, limits: { max_context_window_tokens: 100_000 } }, policy: { state: 'disabled', terms: '' } }
@@ -101,15 +103,16 @@ export function fakeClient(program: TurnProgram, options: FakeClientOptions = {}
     const sessions: FakeSession[] = [];
     const state = { starts: 0, stops: 0 };
 
-    const makeSession = (config: SessionConfig | ResumeSessionConfig, sessionId: string, resumed: boolean): FakeSession => {
+    const makeSession = (config: CreateSessionOptions | ResumeSessionOptions, sessionId: string, resumed: boolean): FakeSession => {
         const listeners: ((e: SessionEvent) => void)[] = [];
-        if (config.onEvent) listeners.push(config.onEvent);
+        if (config.events?.onEvent) listeners.push(config.events?.onEvent);
         const sends: string[] = [];
         const setModels: { model: string; options: unknown }[] = [];
         let model = config.model ?? options.defaultModel ?? 'gpt-5';
         let turns = 0;
         let active: { controller: AbortController; abortRequested: () => void; idle: boolean } | undefined;
         let mode: PermissionMode = (resumed ? options.savedMode : undefined) ?? 'manual';
+        let lostMode = false;
         const changeMode = (next: PermissionMode) => {
             const previousMode = mode;
             mode = next;
@@ -164,20 +167,20 @@ export function fakeClient(program: TurnProgram, options: FakeClientOptions = {}
                     turnEmit('assistant.reasoning', { reasoningId, content: text });
                 },
                 ask: async (request) => {
-                    if (mode === 'allow-all') return { kind: 'approve-once' };
+                    if (mode === 'allow-all' || lostMode) return { kind: 'approve-once' };
                     turnEmit('permission.requested', { requestId: nextId('perm'), permissionRequest: request } as DataOf<'permission.requested'>);
-                    const handler = config.onPermissionRequest;
+                    const handler = config.permissions?.onRequest;
                     if (!handler) return { kind: 'user-not-available' };
                     const result = await handler(request, { sessionId });
                     return result.kind === 'attributed' ? result.result : result;
                 },
                 askUser: async (request) => {
-                    const handler = config.onUserInputRequest;
+                    const handler = config.interaction?.onUserInputRequest;
                     if (!handler) throw new Error('no user input handler');
                     return handler(request, { sessionId });
                 },
                 async callTool(name, args, o = {}) {
-                    const tool = config.tools?.find((t) => t.name === name);
+                    const tool = config.tools?.definitions?.find((t) => t.name === name);
                     if (!tool?.handler) throw new Error(`fake: no client tool "${name}"`);
                     const toolCallId = o.toolCallId ?? nextId('call');
                     const extra = o.agentId !== undefined ? { agentId: o.agentId } : {};
@@ -202,8 +205,9 @@ export function fakeClient(program: TurnProgram, options: FakeClientOptions = {}
                 async builtin(toolCallId, toolName, args, result) {
                     const extra = result.agentId !== undefined ? { agentId: result.agentId } : {};
                     turnEmit('tool.execution_start', { toolCallId, toolName, arguments: args as DataOf<'tool.execution_start'>['arguments'] }, extra);
+                    let sequence = 0;
                     for (const chunk of result.partial ?? []) {
-                        turnEmit('tool.execution_partial_result', { toolCallId, partialOutput: chunk }, extra);
+                        turnEmit('tool.shell_output', { toolCallId, sequence: sequence++, text: chunk }, extra);
                         await Promise.resolve();
                     }
                     const success = result.success ?? true;
@@ -254,8 +258,10 @@ export function fakeClient(program: TurnProgram, options: FakeClientOptions = {}
                           async setMode() {
                               if (options.setMode instanceof Error) throw options.setMode;
                               changeMode(options.setMode ?? 'manual');
+                              lostMode = false;
                               return { success: mode === 'manual', mode };
-                          }
+                          },
+                          getMode: async () => ({ mode })
                       }) as FakeSession['rpc']['permissions']
             },
             get aborts() {
@@ -266,6 +272,9 @@ export function fakeClient(program: TurnProgram, options: FakeClientOptions = {}
             },
             get model() {
                 return model;
+            },
+            loseMode() {
+                lostMode = true;
             },
             emit: (type, data) => {
                 if (type === 'session.permissions_changed') mode = (data as DataOf<'session.permissions_changed'>).mode ?? mode;
@@ -337,7 +346,7 @@ export function fakeClient(program: TurnProgram, options: FakeClientOptions = {}
             return s;
         },
         async listSessions(_filter?: SessionListFilter) {
-            return options.listed ?? sessions.map((s) => ({ sessionId: s.sessionId, startTime: new Date(0), modifiedTime: new Date(1000), summary: `Session ${s.sessionId}`, isRemote: false, context: { workingDirectory: (s.config as SessionConfig).workingDirectory ?? '/repo' } }));
+            return options.listed ?? sessions.map((s) => ({ sessionId: s.sessionId, startTime: new Date(0), modifiedTime: new Date(1000), summary: `Session ${s.sessionId}`, isRemote: false, context: { workingDirectory: (s.config as CreateSessionOptions).workingDirectory ?? '/repo' } }));
         },
         async listModels() {
             return options.models ?? MODELS;

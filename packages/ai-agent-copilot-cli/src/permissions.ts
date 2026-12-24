@@ -12,7 +12,7 @@
 
 import { realpathSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
-import type { PermissionHandler, PermissionRequest, PermissionRequestResult } from '@github/copilot-sdk';
+import type { PermissionHandler, PermissionRequest, PermissionRequestResult } from '@microsoft/copilot-sdk';
 import type { Decision, PolicyRequest, TurnContext } from '@sigx/ai-agent';
 import { AgentError } from '@sigx/ai-agent';
 import { codingEvent, isWithin } from '@sigx/ai-agent/coding';
@@ -27,7 +27,7 @@ export async function setManualMode(sdk: CopilotSessionLike): Promise<void> {
     // Read defensively: an app can have an SDK older than the peer range, or hand in its own client.
     const permissions = (sdk.rpc as CopilotSessionLike['rpc'] | undefined)?.permissions;
     if (typeof permissions?.setMode !== 'function') {
-        throw new AgentError('protocol_error', '[sigx ai-agent-copilot-cli] the installed @github/copilot-sdk cannot set the permission mode — install 1.0.13 or later (1.x)');
+        throw new AgentError('protocol_error', '[sigx ai-agent-copilot-cli] the Copilot client cannot set the permission mode — it needs @microsoft/copilot-sdk 2');
     }
     let now: { mode: string; reason?: string };
     try {

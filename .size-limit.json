@@ -84,7 +84,7 @@
     "name": "@sigx/ai-agent-copilot-cli",
     "path": "packages/ai-agent-copilot-cli/dist/index.prod.js",
     "limit": "10 KB",
-    "ignore": ["@github/copilot-sdk", "@sigx/ai", "@sigx/ai-agent", "@sigx/ai-agent/coding", "node:fs", "node:path"]
+    "ignore": ["@microsoft/copilot-sdk", "@sigx/ai", "@sigx/ai-agent", "@sigx/ai-agent/coding", "node:fs", "node:path"]
   },
   {
     "name": "@sigx/ai-agent-node",
