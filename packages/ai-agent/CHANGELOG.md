@@ -32,6 +32,13 @@ follow [SemVer](https://semver.org/).
 - A late joiner of a long session no longer misses the start silently:
   `serveSession` reads its `eventLog` for it, or sends the `gap` frame the README
   promised. A log that starts too late is reported as a gap as well.
+- After a resume, a late joiner of a served session gets the events from before it
+  out of the `eventLog`, and a client that was away gets the rest of the earlier
+  epoch. Without a log, a client that asks for the start receives a `gap` frame.
+- A `connectSession` client keeps the events from before a resume for other
+  subscribers, and reconnects after one.
+- The transcript of a resumed session is `idle` again instead of `closed`, and the
+  open requests of the earlier epoch are gone: nobody can answer them any more.
 - With an `eventLog` that is slow to store, a client that catches up no longer
   misses the events that were not stored yet, as long as the session still has them.
 

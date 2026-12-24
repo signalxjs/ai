@@ -831,6 +831,97 @@ describe('serveSession / connectSession', () => {
         });
     });
 
+    describe('a resumed session', () => {
+        const START: Cursor = { epoch: 0, seq: 0 };
+        /** One turn, closed, resumed, one more turn; `eventLog` was there the whole time. */
+        const resumed = async (eventLog?: EventLogStore, resumeData: Record<string, unknown> = {}) => {
+            const agent = mockAgent({ script: [[{ text: 'one' }], [{ text: 'two' }], [{ text: 'three' }]] });
+            const options = { agentId: agent.id, capabilities: agent.capabilities, ...(eventLog ? { eventLog } : {}) };
+            const first = await agent.session();
+            const before = serveSession(first, options);
+            await first.prompt('a').result;
+            const ref = first.ref;
+            const middle = { epoch: 1, seq: 3 };
+            await first.close();
+            await tick(5);
+            await before.close();
+            const session = await agent.session({ resume: { ...ref, data: { ...(ref.data as object), ...resumeData } } });
+            await session.prompt('b').result;
+            return { session, middle, end: before.head, served: serveSession(session, options), serveNow: () => serveSession(session, options) };
+        };
+        const read = async (served: ServedSession, from: Cursor) => {
+            const frames = await collect(served.events(from, { signal: AbortSignal.timeout(40) }));
+            const events = frames.flatMap((f) => (f.kind === 'event' ? [f.event] : []));
+            return { events, gaps: frames.filter((f) => f.kind === 'gap'), users: events.filter((e) => e.type === 'user-message').length };
+        };
+        const upTo = (epoch: number, from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `${epoch}:${from + i}`);
+
+        it('with a log, a late joiner gets what came before the resume, right after serving too', async () => {
+            const { serveNow, end } = await resumed(memoryEventLog());
+            const served = serveNow();
+            const reading = read(served, START); // the server has not seen an event yet
+            const { events, gaps } = await reading;
+            expect(gaps).toEqual([]);
+            expect(seqs(events)).toEqual([...upTo(1, 1, end.seq), ...upTo(2, 1, served.head.seq)]);
+        });
+
+        it('with a log, a client that was away gets the rest of the earlier epoch', async () => {
+            const { served, middle, end } = await resumed(memoryEventLog());
+            const { events, gaps } = await read(served, middle);
+            expect(gaps).toEqual([]);
+            expect(seqs(events)).toEqual([...upTo(1, middle.seq + 1, end.seq), ...upTo(2, 1, served.head.seq)]);
+        });
+
+        it('without a log, a late joiner is told that the start is missing', async () => {
+            const { served } = await resumed();
+            const { events, gaps } = await read(served, START);
+            expect(gaps).toEqual([{ v: 1, kind: 'gap', from: START, resumeAt: { epoch: 2, seq: 0 } }]);
+            expect(seqs(events)).toEqual(upTo(2, 1, served.head.seq));
+            const remote = await connectSession(inMemory(served), { from: START });
+            await tick(5);
+            expect(() => remote.subscribe(START)).toThrow(ReplayGapError);
+            remote.disconnect();
+        });
+
+        it.each([true, false])('a session that repeats its history has everything already: no gap, nothing twice (log: %s)', async (withLog) => {
+            const messages = [
+                { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'a' }] },
+                { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'one' }] }
+            ];
+            const { served } = await resumed(withLog ? memoryEventLog() : undefined, { messages });
+            const { events, gaps, users } = await read(served, START);
+            expect(gaps).toEqual([]);
+            expect(users).toBe(2);
+            expect(seqs(events)).toEqual(upTo(2, 1, served.head.seq));
+        });
+
+        it('a client keeps both epochs, is open again, and still reconnects', async () => {
+            const { served } = await resumed(memoryEventLog());
+            let broken: (() => void) | undefined;
+            const transport: SessionTransport = {
+                send: (c) => served.handleCommand(c),
+                events: (from, o) =>
+                    (async function* () {
+                        const controller = new AbortController();
+                        broken = () => controller.abort();
+                        yield* served.events(from, { signal: AbortSignal.any([controller.signal, ...(o?.signal ? [o.signal] : [])]) });
+                    })()
+            };
+            const remote = await connectSession(transport, { from: START, reconnect: { backoffMs: () => 1 } });
+            await tick(10);
+            const it = remote.subscribe(START)[Symbol.asyncIterator]();
+            const t = createTranscript(remote.id);
+            while (t.epoch !== served.head.epoch || t.seq !== served.head.seq) reduceAgentEvent(t, (await it.next()).value);
+            expect(t.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+            expect(t.state).toBe('idle');
+            broken!();
+            await tick(20);
+            expect(remote.status).toBe('connected');
+            expect((await remote.prompt('c').result).stopReason).toBe('end_turn');
+            remote.disconnect();
+        });
+    });
+
     it('a serverStream-shaped transport: a POST-style command function and a generator of frames', async () => {
         const { served } = await serve([[{ text: 'via stream' }]]);
         // What `serverFn` / `serverStream` stubs look like from the client: JSON in, JSON out.

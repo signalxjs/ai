@@ -129,8 +129,9 @@ export async function connectSession(transport: SessionTransport, options: Conne
                 if (last && !cursorBefore(last, cursor)) return;
                 buffer.push(frame.event, frame.seqFrom);
                 last = cursor;
-                // The session's last word: what follows is the stream ending, not a break.
-                if (frame.event.type === 'state' && frame.event.value === 'closed') remoteClosed = true;
+                // The session's last word: what follows is the stream ending, not a break —
+                // unless it was resumed, and more events come.
+                remoteClosed = frame.event.type === 'state' && frame.event.value === 'closed';
                 break;
             }
             case 'gap':

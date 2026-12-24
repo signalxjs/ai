@@ -121,7 +121,10 @@ one long answer can be more. `session.subscribe(from)` throws a
 `subscribe(error.oldest)` replays what is left. `serveSession` with an
 `eventLog` that was there from the start replays everything from the log.
 Without one, or when the log starts too late, the client receives a `gap` frame
-and then the events that are left: `remote.onGap(({ from, resumeAt }) => …)`
+and then the events that are left. The same holds for a resumed session, which
+has only the events since the resume in memory: the log supplies the earlier
+ones, unless the harness repeats its history after a resume (ACP's
+`session/load`), which then stands for them. `remote.onGap(({ from, resumeAt }) => …)`
 says so, and a `TranscriptStore` snapshot is the app's way to fill it.
 `remote.subscribe(from)` throws the same error, also for events from before a
 client that connected live.

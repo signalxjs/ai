@@ -44,6 +44,16 @@ export function createReducer(options: CreateReducerOptions = {}): AgentReducer 
     for (const x of options.extensions ?? []) extensions.set(x.ns, x);
 
     return (t, e) => {
+        if (e.epoch > t.epoch && t.epoch > 0) {
+            // The session was resumed: it is open again, and what the earlier
+            // epoch left open (it may have crashed) cannot be answered any more.
+            if (t.state !== 'idle') t.state = 'idle';
+            for (const { requestId, callId } of Object.values(t.requests)) {
+                delete t.requests[requestId];
+                const tool = callId !== undefined ? findTool(t, callId) : undefined;
+                if (tool?.requestId === requestId) delete tool.requestId;
+            }
+        }
         t.epoch = e.epoch;
         t.seq = e.seq;
         switch (e.type) {

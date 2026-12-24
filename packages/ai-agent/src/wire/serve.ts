@@ -13,7 +13,7 @@ import type { AgentCapabilities, AgentEvent } from '../protocol/index.js';
 import { AgentError, ReplayGapError, SessionBusyError } from '../protocol/index.js';
 import type { AgentSession } from '../session/index.js';
 import type { EventLogStore } from '../store/index.js';
-import { createQueue } from '../utils/queue.js';
+import { createQueue, type AsyncQueue } from '../utils/queue.js';
 import { coalesceFrames, type CoalesceOptions } from './coalesce.js';
 import { cursorBefore, isWireCommand, WIRE_PROTOCOL_VERSION, type Cursor, type WireCommand, type WireErrorCode, type WireFrame, type WireReply } from './envelope.js';
 
@@ -110,13 +110,103 @@ function subscribeKept(session: AgentSession): AsyncIterable<AgentEvent> {
 
 /**
  * Whether events between `after` and `next` are missing. An older epoch's end
- * is not known, so a new epoch only has to be there from its start. A merged
+ * is not known, so the next epoch only has to be there from its start; one that
+ * is left out altogether (`after` is before a resume) is missing. A merged
  * `part-delta` (a served client of another server) stands for several `seq`s
  * and is no proof — but no session starts with one.
  */
 function skips(after: Cursor, next: AgentEvent): boolean {
     const seq = after.epoch < next.epoch ? 0 : after.seq;
+    if (next.epoch > after.epoch + 1) return true;
     return next.seq > seq + 1 && (seq === 0 || next.type !== 'part-delta');
+}
+
+/** What a session emits of its conversation. In a live one these come inside a turn. */
+const CONVERSATION: ReadonlySet<string> = new Set(['user-message', 'part-start', 'tool-call']);
+
+/**
+ * Watches an epoch from its first event for a replayed history. Some harnesses
+ * repeat the whole conversation after a resume, before any turn; what the log
+ * has from earlier epochs would then show up twice.
+ */
+function createHistoryWatch(): { see(event: AgentEvent): void; /** The latest epoch that began with a replayed history. */ readonly epoch: number | undefined } {
+    let undecided: number | undefined;
+    let epoch: number | undefined;
+    return {
+        see(event) {
+            if (event.seq === 1) undecided = event.epoch;
+            if (undecided !== event.epoch) return;
+            if (CONVERSATION.has(event.type)) epoch = event.epoch;
+            if (event.type === 'turn-start' || epoch === event.epoch) undecided = undefined;
+        },
+        get epoch() {
+            return epoch;
+        }
+    };
+}
+
+interface Tail {
+    readonly events: AsyncIterable<AgentEvent>;
+    /** The first event the session replayed, if any. */
+    readonly first: AgentEvent | undefined;
+    /** The epoch that began with a replayed history, if one did. */
+    readonly historyEpoch: number | undefined;
+    release(): void;
+}
+
+/**
+ * Move a subscription into a queue of our own: a long store replay must not
+ * overflow the session's per-subscriber backlog. Resolves once everything the
+ * session replayed is in; `limit` bounds what may pile up on top of that — a
+ * stalled store must fail the stream, not grow memory without limit.
+ */
+async function drain(source: AsyncIterable<AgentEvent>, limit: number): Promise<Tail> {
+    const iterator = source[Symbol.asyncIterator]();
+    const replayed: AgentEvent[] = [];
+    const watch = createHistoryWatch();
+    let queue: AsyncQueue<AgentEvent> | undefined;
+    let done: ((q: AsyncQueue<AgentEvent>) => void) | undefined;
+    const finish = (fn: (q: AsyncQueue<AgentEvent>) => void) => {
+        done = fn;
+        if (queue) fn(queue);
+    };
+    void (async () => {
+        try {
+            for (;;) {
+                const next = await iterator.next();
+                if (next.done) break;
+                if (queue) queue.push(next.value);
+                else {
+                    watch.see(next.value);
+                    replayed.push(next.value);
+                }
+            }
+            finish((q) => q.end());
+        } catch (e) {
+            finish((q) => q.fail(e));
+        }
+    })();
+    // The replay is in the subscription already; a macrotask lets all of it through.
+    await new Promise((r) => setTimeout(r));
+    let released = false;
+    const release = () => {
+        if (released) return;
+        released = true;
+        void iterator.return?.();
+    };
+    const own = createQueue<AgentEvent>({ onClose: release, maxSize: limit + replayed.length });
+    for (const e of replayed) own.push(e);
+    queue = own;
+    done?.(own);
+    return {
+        events: own,
+        first: replayed[0],
+        historyEpoch: watch.epoch,
+        release() {
+            own.end();
+            release();
+        }
+    };
 }
 
 export function serveSession(session: AgentSession, options: ServeSessionOptions): ServedSession {
@@ -124,6 +214,7 @@ export function serveSession(session: AgentSession, options: ServeSessionOptions
     const replies = new Map<string, Promise<WireReply>>();
     let head: Cursor = { epoch: 0, seq: 0 };
     let serving = true;
+    const history = createHistoryWatch();
 
     // Track the head (and feed the store) from everything the session has
     // buffered. Serving ends with this subscription: when it drops, `hello.head`
@@ -135,6 +226,7 @@ export function serveSession(session: AgentSession, options: ServeSessionOptions
                 const next = await tracking.next();
                 if (next.done) break;
                 head = { epoch: next.value.epoch, seq: next.value.seq };
+                history.see(next.value);
                 if (options.eventLog) await options.eventLog.append(next.value);
             }
         } catch (e) {
@@ -195,91 +287,76 @@ export function serveSession(session: AgentSession, options: ServeSessionOptions
         // (prompt, say) before it pulls the next frame, and nothing emitted in
         // between may be lost.
         let source: AsyncIterable<AgentEvent>;
-        let last: Cursor | undefined = from;
-        /** The buffer moved on: where it starts now — unknown for a session that does not say. */
+        /** The buffer moved on: without a log, events after `from` are lost. */
+        let evicted = false;
+        /** Where `source` starts then; unknown for a session that does not say. */
         let oldest: Cursor | undefined;
-        let evicted: { readonly live: ReturnType<typeof createQueue<AgentEvent>>; readonly release: () => void } | undefined;
         if (!from) source = session.subscribe();
         else {
             try {
                 source = session.subscribe(from);
             } catch (e) {
                 if (!(e instanceof AgentError) || e.code !== 'protocol_error') throw e;
-                // The buffer moved on: subscribe to what is left of it and the live
-                // tail now (nothing is missed, not even events a slow store has yet
-                // to append) and drain it into our own bounded queue while the store
-                // fills the middle — a long replay must not overflow the session's
-                // per-subscriber backlog.
+                // Subscribe to what is left of the buffer and the live tail now:
+                // nothing is missed, not even events a slow store has yet to append.
+                evicted = true;
                 if (e instanceof ReplayGapError) oldest = e.oldest;
-                const liveIterator = session.subscribe(oldest)[Symbol.asyncIterator]();
-                let released = false;
-                const release = () => {
-                    if (released) return;
-                    released = true;
-                    void liveIterator.return?.();
-                };
-                // Bounded like the session's own subscriber queues: a stalled store
-                // replay must fail the stream, not grow memory without limit. What
-                // the session still had comes on top: the store does not delay it.
-                const kept = oldest && oldest.epoch === head.epoch ? Math.max(0, head.seq - oldest.seq) : 0;
-                const live = createQueue<AgentEvent>({ onClose: release, maxSize: (options.tailBufferSize ?? 10_000) + kept });
-                void (async () => {
-                    try {
-                        for (;;) {
-                            const next = await liveIterator.next();
-                            if (next.done) break;
-                            live.push(next.value);
-                        }
-                        live.end();
-                    } catch (e) {
-                        live.fail(e);
-                    }
-                })();
-                evicted = { live, release };
-                source = live;
+                source = session.subscribe(oldest);
             }
+        }
+        /** Lets go of the subscription when the stream ends before it is read. */
+        let release = async (): Promise<void> => {
+            await source[Symbol.asyncIterator]().return?.();
+        };
+        /** Where the client stands. */
+        let last: Cursor | undefined = from;
+        let readLog = false;
+        // The buffer has only the current epoch. A client from an older one may
+        // miss the events before a resume, so what the session has comes first
+        // into a queue of our own, to see which epoch that is. (`head` may not know
+        // yet: it follows the session a moment later.)
+        if (from && (evicted || from.epoch === 0 || from.epoch !== head.epoch)) {
+            const tail = await drain(source, options.tailBufferSize ?? 10_000);
+            source = tail.events;
+            release = async () => tail.release();
+            const epoch = tail.first?.epoch ?? head.epoch;
+            // A replayed history stands for every epoch before it.
+            const replayed = from.epoch < epoch && (tail.historyEpoch === epoch || history.epoch === epoch);
+            if (replayed) last = { epoch, seq: 0 };
+            readLog = options.eventLog !== undefined && (evicted || (!replayed && epoch > from.epoch + (from.epoch === 0 ? 1 : 0)));
         }
         const hello: WireFrame = { v: V, kind: 'hello', agentId: options.agentId, sessionId: session.id, sessionRef: session.ref, capabilities: options.capabilities, head };
         // The store may start too late as well (it was attached to a session that
-        // had run for a while): the first event after `from` tells.
-        let unchecked = evicted !== undefined && options.eventLog !== undefined;
+        // had run for a while), and without one a resumed session has nothing from
+        // before: the first event after the client's cursor tells.
+        const asked = last;
+        let unchecked = asked !== undefined;
         const gapBefore = (e: AgentEvent): WireFrame | undefined => {
             if (!unchecked) return undefined;
             unchecked = false;
-            return skips(from!, e) ? { v: V, kind: 'gap', from: from!, resumeAt: { epoch: e.epoch, seq: e.seq - 1 } } : undefined;
+            return skips(asked!, e) ? { v: V, kind: 'gap', from: from!, resumeAt: { epoch: e.epoch, seq: e.seq - 1 } } : undefined;
         };
-        if (evicted) {
-            let handedOff = false;
-            try {
-                yield hello;
-                if (options.eventLog) {
-                    for await (const e of options.eventLog.read(session.id, from!)) {
-                        if (signal?.aborted) return;
-                        if (last && !cursorBefore(last, e)) continue;
-                        const gap = gapBefore(e);
-                        if (gap) yield gap;
-                        last = { epoch: e.epoch, seq: e.seq };
-                        yield toFrame(e);
-                    }
-                } else {
-                    last = oldest ?? head;
-                    yield { v: V, kind: 'gap', from: from!, resumeAt: last };
+        let handedOff = false;
+        try {
+            yield hello;
+            if (readLog) {
+                for await (const e of options.eventLog!.read(session.id, asked)) {
+                    if (signal?.aborted) return;
+                    if (last && !cursorBefore(last, e)) continue;
+                    const gap = gapBefore(e);
+                    if (gap) yield gap;
+                    last = { epoch: e.epoch, seq: e.seq };
+                    yield toFrame(e);
                 }
-                handedOff = true;
-            } finally {
-                // Left before the tail took over (abort, a store error): release the live subscription.
-                if (!handedOff) {
-                    evicted.live.end();
-                    evicted.release();
-                }
+            } else if (evicted) {
+                unchecked = false;
+                last = oldest ?? head;
+                yield { v: V, kind: 'gap', from: from!, resumeAt: last };
             }
-        } else {
-            try {
-                yield hello;
-            } catch (e) {
-                await source[Symbol.asyncIterator]().return?.();
-                throw e;
-            }
+            handedOff = true;
+        } finally {
+            // Left before the tail took over (abort, a store error): release the subscription.
+            if (!handedOff) await release();
         }
         const iterator = source[Symbol.asyncIterator]();
         const onAbort = () => {
