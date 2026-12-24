@@ -11,7 +11,7 @@
  * shortly after a `session.error` the runtime never follows with idle.
  */
 
-import type { SessionEvent } from '@github/copilot-sdk';
+import type { SessionEvent } from '@microsoft/copilot-sdk';
 import type { Usage } from '@sigx/ai';
 import type { AgentErrorCode, AgentStatus, ErrorInfo, StopReason, ToolStatus, UnstampedEvent } from '@sigx/ai-agent';
 import { categoryOf, codingEvent } from '@sigx/ai-agent/coding';
@@ -116,6 +116,7 @@ const SHELL_TOOLS: ReadonlySet<string> = new Set(['bash', 'shell', 'powershell',
  */
 export function isChatter(type: string): boolean {
     return (
+        type === 'assistant.idle' ||
         type === 'assistant.streaming_delta' ||
         type === 'assistant.tool_call_delta' ||
         type === 'session.background_tasks_changed' ||
@@ -320,9 +321,9 @@ export function createTurnMapper(driver: EventSink, options: TurnMapperOptions):
                 case 'tool.execution_progress':
                     status(event.data.toolCallId, 'in_progress');
                     break;
-                case 'tool.execution_partial_result': {
+                case 'tool.shell_output': {
                     const d = event.data;
-                    if (terminals.has(d.toolCallId)) emit(codingEvent('terminal', { terminalId: d.toolCallId, stream: 'stdout', delta: d.partialOutput }, { parentCallId: d.toolCallId }));
+                    if (terminals.has(d.toolCallId)) emit(codingEvent('terminal', { terminalId: d.toolCallId, stream: d.stream === 'stderr' ? 'stderr' : 'stdout', delta: d.text }, { parentCallId: d.toolCallId }));
                     else if (calls.has(d.toolCallId)) emit({ type: 'ext', ns: COPILOT_CLI_NS, name: event.type, data: d, parentCallId: d.toolCallId });
                     break;
                 }

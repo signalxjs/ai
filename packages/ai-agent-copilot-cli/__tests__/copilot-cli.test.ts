@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { RuntimeConnection } from '@microsoft/copilot-sdk';
 import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,8 +8,8 @@ import { defineTool, type JsonSchema, type StandardSchemaV1 } from '@sigx/ai';
 import { allowAll, denyAll, createTranscript, createReducer, type AgentEvent, type AgentSession, type AgentTurn, type SessionRef } from '@sigx/ai-agent';
 import { codingExtension, codingState } from '@sigx/ai-agent/coding';
 import { checkEventInvariants } from '@sigx/ai-agent/testing';
-import type { PermissionRequest } from '@github/copilot-sdk';
-import { copilotCli, COPILOT_CLI_CAPABILITIES, COPILOT_CLI_NS, configOptions, toClientOptions, toErrorCode, toPolicyRequest, toCopilotDecision, answerText, toModelValues, toUsage } from '@sigx/ai-agent-copilot-cli';
+import type { PermissionRequest } from '@microsoft/copilot-sdk';
+import { copilotCli, COPILOT_CLI_CAPABILITIES, COPILOT_CLI_NS, configOptions, toClientOptions, toRuntimeOptions, toErrorCode, toPolicyRequest, toCopilotDecision, answerText, toModelValues, toUsage } from '@sigx/ai-agent-copilot-cli';
 import { fakeClient, say, MODELS, type TurnProgram, type FakeClientOptions } from './fake-client';
 import { pathNamer } from '../src/permissions';
 
@@ -85,7 +86,7 @@ describe('@sigx/ai-agent-copilot-cli', () => {
         expect(textOf(events)).toBe('Hello there.');
         expect(types(events).at(-1)).toBe('turn-end');
         expect(fake.sessions[0]!.sends).toEqual(['Hi']);
-        expect(fake.sessions[0]!.config).toMatchObject({ workingDirectory: '/repo', streaming: true });
+        expect(fake.sessions[0]!.config).toMatchObject({ workingDirectory: '/repo', events: { streaming: true } });
         await finish();
     });
 
@@ -138,7 +139,7 @@ describe('@sigx/ai-agent-copilot-cli', () => {
                 },
                 { session: { tools: [echo] } }
             );
-            const declared = fake.sessions[0]!.config.tools!;
+            const declared = fake.sessions[0]!.config.tools!.definitions!;
             expect(declared.map((t) => t.name)).toEqual(['echo']);
             expect(declared[0]!.parameters).toEqual(echo.spec.inputSchema);
             const { events, result } = await drain(session.prompt('use echo'));
@@ -187,7 +188,7 @@ describe('@sigx/ai-agent-copilot-cli', () => {
             expect(asked).toEqual([{ kind: 'approve-once' }]);
             const call = events.find((e): e is Extract<AgentEvent, { type: 'tool-call' }> => e.type === 'tool-call' && e.name === 'echo')!;
             expect(updates(events, call.callId)).toEqual(['pending', 'in_progress', 'completed']);
-            expect(fake.sessions[0]!.config.tools!.map((t) => t.name)).toEqual(['echo']);
+            expect(fake.sessions[0]!.config.tools!.definitions!.map((t) => t.name)).toEqual(['echo']);
         });
 
         it('reports a throwing tool as failed and the turn still ends normally', async () => {
@@ -308,7 +309,7 @@ describe('@sigx/ai-agent-copilot-cli', () => {
             for (const e of events) reduce(t, e);
             expect(codingState(t)!.diffs).toMatchObject([{ path: 'src/a.ts', unifiedDiff: '--- a\n+++ b\n', callId: 'w1' }]);
             expect(updates(events, 'w1')).toEqual(['pending', 'in_progress', 'completed']);
-            const outside = await fake.sessions[0]!.config.onPermissionRequest!({ kind: 'read', path: 'x', intention: 'y' }, { sessionId: session.id });
+            const outside = await fake.sessions[0]!.config.permissions!.onRequest!({ kind: 'read', path: 'x', intention: 'y' }, { sessionId: session.id });
             expect(outside).toEqual({ kind: 'user-not-available' });
         });
 
@@ -646,7 +647,11 @@ describe('@sigx/ai-agent-copilot-cli', () => {
             const agent = copilotCli({ client: fake.client });
             await expect(agent.session({ cwd: '/repo' })).rejects.toMatchObject({ code: 'auth_required', data: { hint: 'copilot login' } });
             const byok = await agent.session({ cwd: '/repo', provider: { baseUrl: 'http://localhost:11434/v1' }, model: 'local' });
-            expect(fake.sessions[0]!.config).toMatchObject({ provider: { baseUrl: 'http://localhost:11434/v1' }, model: 'local' });
+            expect(fake.sessions[0]!.config).toMatchObject({
+                inference: { providers: [{ name: 'byok', baseUrl: 'http://localhost:11434/v1' }], defaultProvider: 'byok' },
+                github: { capi: { enabled: false } },
+                model: 'local'
+            });
             await byok.close();
         });
 
@@ -674,18 +679,19 @@ describe('@sigx/ai-agent-copilot-cli', () => {
             await agent.session({ cwd: '/repo', additionalDirectories: ['/lib'], system: 'Be brief.', availableTools: ['view'], excludedTools: ['bash'], reasoningEffort: 'low', agents: { reviewer: { description: 'Reviews.', prompt: 'Review.', tools: ['view'], model: 'gpt-5' }, plain: { description: 'Plain.' } }, streaming: false });
             expect(fake.sessions[0]!.config).toMatchObject({
                 workingDirectory: '/repo',
-                additionalDirectories: ['/lib'],
+                filesystem: { additionalDirectories: ['/lib'] },
                 systemMessage: { mode: 'append', content: 'Be brief.' },
-                availableTools: ['view'],
-                excludedTools: ['bash'],
-                reasoningEffort: 'low',
-                customAgents: [
-                    { name: 'reviewer', description: 'Reviews.', prompt: 'Review.', tools: ['view'], model: 'gpt-5' },
-                    { name: 'plain', description: 'Plain.', prompt: 'Plain.' }
-                ],
-                streaming: false
+                tools: { availableTools: ['view'], excludedTools: ['bash'] },
+                inference: { reasoningEffort: 'low' },
+                agents: {
+                    definitions: [
+                        { name: 'reviewer', description: 'Reviews.', prompt: 'Review.', tools: ['view'], model: 'gpt-5' },
+                        { name: 'plain', description: 'Plain.', prompt: 'Plain.' }
+                    ]
+                },
+                events: { streaming: false }
             });
-            expect(fake.sessions[0]!.config.tools).toBeUndefined();
+            expect(fake.sessions[0]!.config.tools!.definitions).toBeUndefined();
         });
 
         it('prompting a closed session is refused, and a late join replays from the start', async () => {
@@ -698,11 +704,12 @@ describe('@sigx/ai-agent-copilot-cli', () => {
         });
 
         it('a gitHubToken turns the stored login off unless useLoggedInUser says otherwise', () => {
-            expect(toClientOptions({})).toEqual({ clientInfo: { integrationName: '@sigx/ai-agent-copilot-cli', applicationVersion: '0.1.0' } });
-            expect(toClientOptions({ gitHubToken: 'ghp_x' })).toMatchObject({ gitHubToken: 'ghp_x', useLoggedInUser: false });
-            expect(toClientOptions({ gitHubToken: 'ghp_x', useLoggedInUser: true })).toMatchObject({ useLoggedInUser: true });
-            expect(toClientOptions({ env: { A: '1' }, cwd: '/w', baseDirectory: '/home', logLevel: 'error' })).toMatchObject({ env: { A: '1' }, workingDirectory: '/w', baseDirectory: '/home', logLevel: 'error' });
-            expect(toClientOptions({ useLoggedInUser: false })).toMatchObject({ useLoggedInUser: false });
+            expect(toClientOptions({})).toEqual({ mode: 'coding-agent', clientInfo: { integrationName: '@sigx/ai-agent-copilot-cli', applicationVersion: '0.1.0' } });
+            expect(toClientOptions({ gitHubToken: 'ghp_x' })).toMatchObject({ github: { token: 'ghp_x', useLoggedInUser: false } });
+            expect(toClientOptions({ gitHubToken: 'ghp_x', useLoggedInUser: true })).toMatchObject({ github: { useLoggedInUser: true } });
+            expect(toClientOptions({ logLevel: 'error' })).toMatchObject({ observability: { logLevel: 'error' } });
+            expect(toClientOptions({ useLoggedInUser: false })).toMatchObject({ github: { useLoggedInUser: false } });
+            expect(toRuntimeOptions({ cliPath: '/bin/copilot', env: { A: '1' }, cwd: '/w', baseDirectory: '/home' })).toEqual({ path: '/bin/copilot', env: { A: '1' }, workingDirectory: '/w', baseDirectory: '/home' });
         });
 
         describe('the permission mode', () => {
@@ -729,7 +736,7 @@ describe('@sigx/ai-agent-copilot-cli', () => {
                 for (const [fakeOptions, message] of [
                     [{ setMode: new Error('no such method') }, /did not set the "manual" permission mode: no such method/],
                     [{ setMode: 'allow-all' }, /keeps it in "allow-all"/],
-                    [{ oldSdk: true }, /install 1\.0\.13 or later/]
+                    [{ oldSdk: true }, /needs @microsoft\/copilot-sdk 2/]
                 ] as const) {
                     const fake = fakeClient(say('x'), fakeOptions);
                     const agent = copilotCli({ client: fake.client });
@@ -765,6 +772,61 @@ describe('@sigx/ai-agent-copilot-cli', () => {
                 expect(sessions[0]!.mode).toBe('manual');
             });
 
+            it('is set again before every prompt', async () => {
+                const asked: unknown[] = [];
+                const { fake, session } = await open(async (ctx) => void (await ctx.ask(LS)), { session: { policy: (r: { toolName?: string }) => (asked.push(r.toolName), { type: 'permission', outcome: 'deny', scope: 'once' }) } });
+                await drain(session.prompt('one'));
+                fake.sessions[0]!.loseMode();
+                await drain(session.prompt('two'));
+                expect(asked).toEqual(['shell', 'shell']);
+            });
+
+            it('fails the turn when it cannot be set before a prompt, and sends nothing', async () => {
+                const options: { setMode?: Error } = {};
+                const { fake, session } = await open(say('x'), { fake: options });
+                options.setMode = new Error('gone');
+                expect(await session.prompt('go').result).toMatchObject({ stopReason: 'error' });
+                expect(fake.sessions[0]!.sends).toEqual([]);
+            });
+
+            it('a cancel while it is being set sends nothing', async () => {
+                const { fake, session } = await open(say('x'));
+                const s = fake.sessions[0]!;
+                let release!: () => void;
+                vi.spyOn(s.rpc.permissions, 'setMode').mockImplementation(() => new Promise((r) => (release = () => r({ success: true, mode: 'manual' }))));
+                const turn = session.prompt('go');
+                await tick();
+                await session.cancel();
+                release();
+                expect((await turn.result).stopReason).toBe('cancelled');
+                expect(s.sends).toEqual([]);
+            });
+
+            it('is looked up when an event does not name it', async () => {
+                const { fake, finish } = await open(say('x'));
+                const s = fake.sessions[0]!;
+                s.emit('session.permissions_changed', { mode: 'manual' });
+                const setMode = vi.spyOn(s.rpc.permissions, 'setMode');
+                s.emit('session.permissions_changed', {});
+                await tick();
+                expect(setMode).not.toHaveBeenCalled();
+                vi.spyOn(s.rpc.permissions, 'getMode').mockResolvedValue({ mode: 'allow-all' });
+                s.emit('session.permissions_changed', {});
+                await tick();
+                expect(setMode).toHaveBeenCalledTimes(1);
+                await finish();
+            });
+
+            it('ends an idle session too when it cannot be set back, and says why', async () => {
+                const options: { setMode?: Error } = {};
+                const { fake, all, settle } = await open(say('x'), { fake: options });
+                options.setMode = new Error('gone');
+                fake.sessions[0]!.emit('session.permissions_changed', { mode: 'allow-all', previousMode: 'manual' });
+                await settle();
+                expect(all.find((e) => e.type === 'error')).toMatchObject({ code: 'protocol_error', message: expect.stringContaining('gone') });
+                expect(all.at(-1)).toMatchObject({ type: 'state', value: 'closed' });
+            });
+
             it('ends the session when it cannot be set back', async () => {
                 const options: { setMode?: Error } = {};
                 const { fake, session, all, settle } = await open((ctx) => ctx.abortRequested, { fake: options });
@@ -778,6 +840,21 @@ describe('@sigx/ai-agent-copilot-cli', () => {
                 expect(fake.sessions[0]!.disconnects).toBe(1);
             });
         });
+
+        it('asks for the permission mode in which every question reaches the policy, on a resume too', async () => {
+            const { fake, agent, session } = await open(say('x'));
+            await agent.session({ cwd: '/repo', resume: session.ref });
+            expect(fake.sessions.map((s) => s.config.permissions!.mode)).toEqual(['manual', 'manual']);
+        });
+
+        it('runs the runtime as a process of its own', async () => {
+            const forSpawnedStdio = vi.spyOn(RuntimeConnection, 'forSpawnedStdio');
+            const agent = copilotCli({ cliPath: '/nonexistent/copilot', env: {} });
+            await agent.session({ cwd: tmpdir() }).catch(() => {});
+            expect(forSpawnedStdio).toHaveBeenCalledExactlyOnceWith({ path: '/nonexistent/copilot', env: {} });
+            forSpawnedStdio.mockRestore();
+            await agent.dispose();
+        }, 30_000);
 
         it('requires the SDK when no client is given', async () => {
             const agent = copilotCli({ cliPath: '/nonexistent/copilot', env: {} });

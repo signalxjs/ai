@@ -4,46 +4,81 @@
  * → the contract's codes. No I/O here.
  */
 
-import type { CopilotClientOptions, CustomAgentConfig, ModelInfo, SessionConfigBase } from '@github/copilot-sdk';
+import type { CopilotClientOptions, CustomAgentConfig, Model, SessionOptionsBase, Tool, ToolSet } from '@microsoft/copilot-sdk';
 import type { AgentDefinition, AgentErrorCode, ConfigOption, ConfigValue, ToolStatus } from '@sigx/ai-agent';
 import type { CopilotCliOptions, CopilotCliSessionOptions, ReasoningEffort } from './options.js';
 
+/** The usual levels, offered when a model does not list its own. */
 export const REASONING_EFFORTS: readonly ReasoningEffort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
-/**
- * The `CopilotClientOptions` for ours, minus the connection (the provider
- * builds that from the SDK). A `gitHubToken` turns the stored login OFF
- * unless `useLoggedInUser` says otherwise — the option's contract, spelled
- * out rather than left to the SDK's own defaulting.
- */
-export function toClientOptions(options: CopilotCliOptions): Omit<CopilotClientOptions, 'connection'> {
-    const useLoggedInUser = options.useLoggedInUser ?? (options.gitHubToken !== undefined ? false : undefined);
+/** The runtime process: its executable, environment and folders. */
+export function toRuntimeOptions(options: CopilotCliOptions): { path?: string; env?: Record<string, string | undefined>; workingDirectory?: string; baseDirectory?: string } {
     return {
+        ...(options.cliPath !== undefined ? { path: options.cliPath } : {}),
         ...(options.env ? { env: { ...options.env } } : {}),
         ...(options.cwd !== undefined ? { workingDirectory: options.cwd } : {}),
-        ...(options.baseDirectory !== undefined ? { baseDirectory: options.baseDirectory } : {}),
-        ...(options.logLevel !== undefined ? { logLevel: options.logLevel } : {}),
-        ...(options.gitHubToken !== undefined ? { gitHubToken: options.gitHubToken } : {}),
-        ...(useLoggedInUser !== undefined ? { useLoggedInUser } : {}),
+        ...(options.baseDirectory !== undefined ? { baseDirectory: options.baseDirectory } : {})
+    };
+}
+
+/**
+ * The `CopilotClientOptions` for ours, minus the connection to the runtime
+ * (the provider builds that from the SDK). `coding-agent` is the CLI's own
+ * behaviour; the SDK wants it spelled out. A `gitHubToken` turns the stored
+ * login OFF unless `useLoggedInUser` says otherwise — the option's contract,
+ * spelled out rather than left to the SDK's own defaulting.
+ */
+export function toClientOptions(options: CopilotCliOptions): Omit<CopilotClientOptions, 'runtime'> {
+    const useLoggedInUser = options.useLoggedInUser ?? (options.gitHubToken !== undefined ? false : undefined);
+    const github = { ...(options.gitHubToken !== undefined ? { token: options.gitHubToken } : {}), ...(useLoggedInUser !== undefined ? { useLoggedInUser } : {}) };
+    return {
+        mode: 'coding-agent',
+        ...(options.logLevel !== undefined ? { observability: { logLevel: options.logLevel } } : {}),
+        ...(Object.keys(github).length ? { github } : {}),
         clientInfo: { integrationName: '@sigx/ai-agent-copilot-cli', applicationVersion: '0.1.0' }
     };
 }
 
-/** The `SessionConfigBase` fields that come straight from the session options — the callbacks and tools are added by the session. */
-export function toSessionConfig(options: CopilotCliSessionOptions): SessionConfigBase {
+const DEFAULT_PROVIDER_NAME = 'byok';
+
+/** What the session adds to the options: the callbacks and the client tools. */
+export interface SessionWiring {
+    readonly onEvent: NonNullable<NonNullable<SessionOptionsBase['events']>['onEvent']>;
+    readonly onPermissionRequest: NonNullable<NonNullable<SessionOptionsBase['permissions']>['onRequest']>;
+    readonly onUserInputRequest: NonNullable<NonNullable<SessionOptionsBase['interaction']>['onUserInputRequest']>;
+    readonly tools: readonly Tool[];
+}
+
+/** The SDK's session options for ours. */
+export function toSessionOptions(options: CopilotCliSessionOptions, wiring: SessionWiring): SessionOptionsBase {
+    const list = (tools: readonly string[] | ToolSet) => (Array.isArray(tools) ? [...(tools as readonly string[])] : tools);
+    const provider = options.provider && { ...options.provider, name: options.provider.name ?? DEFAULT_PROVIDER_NAME };
     return {
         workingDirectory: options.cwd,
-        ...(options.additionalDirectories?.length ? { additionalDirectories: [...options.additionalDirectories] } : {}),
+        ...(options.additionalDirectories?.length ? { filesystem: { additionalDirectories: [...options.additionalDirectories] } } : {}),
         ...(options.model !== undefined ? { model: options.model } : {}),
-        ...(options.reasoningEffort !== undefined ? { reasoningEffort: options.reasoningEffort } : {}),
+        ...(options.reasoningEffort !== undefined || provider
+            ? { inference: { ...(options.reasoningEffort !== undefined ? { reasoningEffort: options.reasoningEffort } : {}), ...(provider ? { providers: [provider], defaultProvider: provider.name } : {}) } }
+            : {}),
+        // Such a session runs without a GitHub login, so Copilot's own models are not there.
+        ...(provider ? { github: { capi: { enabled: false } } } : {}),
         ...(options.system !== undefined ? { systemMessage: { mode: 'append', content: options.system } } : {}),
-        ...(options.availableTools !== undefined ? { availableTools: Array.isArray(options.availableTools) ? [...options.availableTools] : options.availableTools } : {}),
-        ...(options.excludedTools !== undefined ? { excludedTools: Array.isArray(options.excludedTools) ? [...options.excludedTools] : options.excludedTools } : {}),
-        ...(options.mcpServers !== undefined ? { mcpServers: options.mcpServers } : {}),
-        ...(options.provider !== undefined ? { provider: options.provider } : {}),
-        ...(options.agents ? { customAgents: toCustomAgents(options.agents) } : {}),
-        streaming: options.streaming ?? true
-    } as SessionConfigBase;
+        ...(wiring.tools.length || options.availableTools !== undefined || options.excludedTools !== undefined
+            ? {
+                  tools: {
+                      ...(wiring.tools.length ? { definitions: wiring.tools } : {}),
+                      ...(options.availableTools !== undefined ? { availableTools: list(options.availableTools) } : {}),
+                      ...(options.excludedTools !== undefined ? { excludedTools: list(options.excludedTools) } : {})
+                  }
+              }
+            : {}),
+        ...(options.mcpServers !== undefined ? { mcp: { servers: { ...options.mcpServers } } } : {}),
+        ...(options.agents ? { agents: { definitions: toCustomAgents(options.agents) } } : {}),
+        // The mode in which every request comes to us. The session sets it again once it is there.
+        permissions: { mode: 'manual', onRequest: wiring.onPermissionRequest },
+        interaction: { onUserInputRequest: wiring.onUserInputRequest },
+        events: { streaming: options.streaming ?? true, onEvent: wiring.onEvent }
+    };
 }
 
 /** `SessionOptions.agents` as Copilot custom agents (`defineAgents: true`). */
@@ -58,7 +93,7 @@ export function toCustomAgents(agents: Readonly<Record<string, AgentDefinition>>
 }
 
 /** The models to offer: the runtime's enabled ones, as config values. */
-export function toModelValues(models: readonly ModelInfo[]): ConfigValue[] {
+export function toModelValues(models: readonly Model[]): ConfigValue[] {
     return models.filter((m) => !m.policy || m.policy.state === 'enabled').map((m) => ({ id: m.id, ...(m.name && m.name !== m.id ? { label: m.name } : {}) }));
 }
 
@@ -72,16 +107,16 @@ export interface ConfigState {
  * The `config` options for a state. The session's CURRENT model is always
  * offered, whether or not the list names it — `ConfigOption.current` has to
  * be one of `values` for a client to render it as the selected entry. The
- * effort option lists what the current model supports (`ModelInfo`), or the
+ * effort option lists what the current model supports (`Model`), or the
  * five efforts when the runtime did not say.
  */
-export function configOptions(state: ConfigState, models: readonly ConfigValue[], infos: readonly ModelInfo[] = []): ConfigOption[] {
+export function configOptions(state: ConfigState, models: readonly ConfigValue[], infos: readonly Model[] = []): ConfigOption[] {
     if (state.model === undefined) return [];
     const model = state.model;
     const values = models.some((m) => m.id === model) ? [...models] : [{ id: model }, ...models];
     const out: ConfigOption[] = [{ id: 'model', label: 'Model', values, current: model }];
     const info = infos.find((m) => m.id === model);
-    const efforts = info?.supportedReasoningEfforts ?? (info?.capabilities.supports.reasoningEffort === false ? [] : REASONING_EFFORTS);
+    const efforts = info?.supportedReasoningEfforts ?? (info?.capabilities.supports?.reasoningEffort === false ? [] : REASONING_EFFORTS);
     const effort = state.reasoningEffort ?? info?.defaultReasoningEffort;
     if (effort !== undefined && efforts.length) {
         const listed = efforts.includes(effort as ReasoningEffort) ? [...efforts] : [effort, ...efforts];

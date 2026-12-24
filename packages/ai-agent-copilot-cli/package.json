@@ -1,7 +1,7 @@
 {
     "name": "@sigx/ai-agent-copilot-cli",
     "version": "0.2.4",
-    "description": "GitHub Copilot CLI for @sigx/ai-agent — the Copilot CLI as an Agent on the official @github/copilot-sdk: sessions, streaming, permissions through your policy, in-process client tools, a switchable model list",
+    "description": "GitHub Copilot CLI for @sigx/ai-agent — the Copilot CLI as an Agent on the official @microsoft/copilot-sdk: sessions, streaming, permissions through your policy, in-process client tools, a switchable model list",
     "type": "module",
     "main": "./dist/index.js",
     "types": "./dist/index.d.ts",
@@ -46,7 +46,7 @@
         "url": "https://github.com/signalxjs/ai/issues"
     },
     "devDependencies": {
-        "@github/copilot-sdk": "1.0.34",
+        "@microsoft/copilot-sdk": "2.0.16",
         "@sigx/ai": "workspace:*",
         "@sigx/ai-agent": "workspace:*",
         "@sigx/vite": "catalog:",
@@ -58,7 +58,7 @@
         "access": "public"
     },
     "peerDependencies": {
-        "@github/copilot-sdk": ">=1.0.13 <2",
+        "@microsoft/copilot-sdk": ">=2.0.0 <3",
         "@sigx/ai": "^0.2.0",
         "@sigx/ai-agent": "^0.2.0"
     }

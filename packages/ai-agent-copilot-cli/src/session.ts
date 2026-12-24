@@ -9,7 +9,7 @@
  * handlers), so nothing that happens during creation is missed.
  */
 
-import type { ModelInfo, SessionEvent } from '@github/copilot-sdk';
+import type { Model, SessionEvent } from '@microsoft/copilot-sdk';
 import type { AnyTool } from '@sigx/ai';
 import type { AgentErrorCode, AgentSession, ConfigValue, SessionRef, TurnContext, TurnDriver, UnstampedEvent } from '@sigx/ai-agent';
 import { AgentError, createEventLog, createSessionCore, toPromptParts, partsText } from '@sigx/ai-agent';
@@ -27,7 +27,7 @@ export interface CopilotSessionDeps {
     readonly options: CopilotCliSessionOptions;
     /** The models to offer, and what the runtime said about them (efforts). */
     readonly models: readonly ConfigValue[];
-    readonly modelInfos: readonly ModelInfo[];
+    readonly modelInfos: readonly Model[];
     readonly epoch: number;
     readonly errorSettleMs: number;
     /** Called when the session closes so the agent forgets it. */
@@ -120,8 +120,12 @@ export function createCopilotSession(deps: CopilotSessionDeps): CopilotSession {
     };
     /** The mode stays `manual` for the whole session: set it back when it changes, or end the session. */
     const keepManual = (event: SessionEvent) => {
-        if (!sdk || event.type !== 'session.permissions_changed' || event.data.mode === undefined || event.data.mode === 'manual') return;
-        void setManualMode(sdk).catch(async (e: unknown) => {
+        const copilot = sdk;
+        if (!copilot || event.type !== 'session.permissions_changed' || event.data.mode === 'manual') return;
+        // The SDK does not say when the event has no mode; then the session is asked.
+        // (Setting it at once could loop, if our own call led to such an event.)
+        const change = event.data.mode !== undefined ? Promise.resolve(true) : copilot.rpc.permissions.getMode().then((now) => now.mode !== 'manual');
+        void change.then((changed) => (changed ? setManualMode(copilot) : undefined)).catch(async (e: unknown) => {
             const message = e instanceof Error ? e.message : String(e);
             if (active) session.runtimeClosed(message, 'protocol_error');
             else if (!core.closed) core.emit({ type: 'error', code: 'protocol_error', message, recoverable: false });
@@ -212,6 +216,9 @@ export function createCopilotSession(deps: CopilotSessionDeps): CopilotSession {
                 driver.signal.addEventListener('abort', onAbort, { once: true });
                 try {
                     try {
+                        // Every turn starts in the `manual` mode, not only the session.
+                        await setManualMode(sdk);
+                        if (driver.signal.aborted) return;
                         await sdk.send({ prompt: partsText(parts) });
                     } catch (e) {
                         if (driver.signal.aborted) return;
@@ -238,8 +245,10 @@ export function createCopilotSession(deps: CopilotSessionDeps): CopilotSession {
             if (!sdk) throw new AgentError('protocol_error', '[sigx ai-agent-copilot-cli] the session is not attached to the runtime');
             const model = patch.model ?? config.model;
             const effort = patch.reasoningEffort;
-            if (effort !== undefined && !(REASONING_EFFORTS as readonly string[]).includes(effort)) {
-                throw new AgentError('protocol_error', `[sigx ai-agent-copilot-cli] reasoningEffort must be one of ${REASONING_EFFORTS.join(', ')}, not "${effort}"`);
+            // A model can have levels of its own besides the usual ones.
+            const efforts = [...new Set([...REASONING_EFFORTS, ...(deps.modelInfos.find((m) => m.id === model)?.supportedReasoningEfforts ?? [])])];
+            if (effort !== undefined && !efforts.includes(effort)) {
+                throw new AgentError('protocol_error', `[sigx ai-agent-copilot-cli] reasoningEffort must be one of ${efforts.join(', ')}, not "${effort}"`);
             }
             if (patch.model === undefined && effort === undefined) return;
             if (model === undefined) throw new AgentError('protocol_error', '[sigx ai-agent-copilot-cli] the session has no model yet to set the effort on');
@@ -249,7 +258,7 @@ export function createCopilotSession(deps: CopilotSessionDeps): CopilotSession {
             config.model = model;
             if (effort !== undefined) config.reasoningEffort = effort;
             try {
-                await sdk.setModel(model, effort !== undefined ? { reasoningEffort: effort as (typeof REASONING_EFFORTS)[number] } : {});
+                await sdk.setModel(model, effort !== undefined ? { reasoningEffort: effort } : {});
             } catch (e) {
                 Object.assign(config, previous);
                 throw e;

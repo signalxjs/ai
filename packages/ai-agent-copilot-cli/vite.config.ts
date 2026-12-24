@@ -8,7 +8,7 @@ const base = defineLibConfig({
     entry: {
         index: 'src/index.ts'
     },
-    external: [/@sigx\/.*/, /^node:/, /^@github\/copilot-sdk/],
+    external: [/@sigx\/.*/, /^node:/, /^@microsoft\/copilot-sdk/],
     root: import.meta.url
 }) as (env: ConfigEnv) => UserConfig;
 

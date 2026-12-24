@@ -1,25 +1,29 @@
 /** Construction and session options for the Copilot adapter, and the slice of the SDK it uses. */
 
 import type {
-    CopilotClientOptions,
+    ClientObservabilityOptions,
+    CreateSessionOptions,
     GetAuthStatusResponse,
+    MCPServerConfig,
     MessageOptions,
-    ModelInfo,
-    ProviderConfig,
-    ResumeSessionConfig,
-    SessionConfig,
+    Model,
+    NamedProviderConfig,
+    ResumeSessionOptions,
     SessionEvent,
     SessionListFilter,
     SessionMetadata,
     ToolSet
-} from '@github/copilot-sdk';
+} from '@microsoft/copilot-sdk';
 import type { ConfigValue } from '@sigx/ai-agent';
 import type { CodingSessionOptions } from '@sigx/ai-agent/coding';
 
-/** The SDK's effort levels (`SessionConfigBase['reasoningEffort']`, which the SDK does not export by name). */
-export type ReasoningEffort = NonNullable<SessionConfig['reasoningEffort']>;
-/** The SDK's legacy `ask_user` handler type, likewise unexported. */
-export type UserInputHandler = NonNullable<SessionConfig['onUserInputRequest']>;
+/** The SDK's effort levels: a string, because a model can define its own. */
+export type ReasoningEffort = NonNullable<NonNullable<CreateSessionOptions['inference']>['reasoningEffort']>;
+/** The SDK's handler type for the question-and-answer form of `ask_user`. */
+export type UserInputHandler = NonNullable<NonNullable<CreateSessionOptions['interaction']>['onUserInputRequest']>;
+
+/** A bring-your-own-key provider: the SDK's `NamedProviderConfig`, with an optional name. */
+export type CopilotProvider = Omit<NamedProviderConfig, 'name'> & { readonly name?: string };
 
 export const COPILOT_CLI_NS = 'copilot-cli';
 
@@ -30,7 +34,7 @@ export const COPILOT_CLI_NS = 'copilot-cli';
 export interface CopilotSessionLike {
     readonly sessionId: string;
     /** The runtime's own calls; the adapter sets the permission mode with it. */
-    readonly rpc: { readonly permissions: { setMode(params: { mode: 'manual' }): Promise<{ success: boolean; mode: string; reason?: string }> } };
+    readonly rpc: { readonly permissions: { setMode(params: { mode: 'manual' }): Promise<{ success: boolean; mode: string; reason?: string }>; getMode(): Promise<{ mode: string }> } };
     send(options: MessageOptions): Promise<string>;
     abort(): Promise<void>;
     setModel(model: string, options?: { reasoningEffort?: ReasoningEffort }): Promise<void>;
@@ -42,10 +46,10 @@ export interface CopilotSessionLike {
 export interface CopilotClientLike {
     start(): Promise<void>;
     stop(): Promise<Error[]>;
-    createSession(config: SessionConfig): Promise<CopilotSessionLike>;
-    resumeSession(sessionId: string, config: ResumeSessionConfig): Promise<CopilotSessionLike>;
+    createSession(config: CreateSessionOptions): Promise<CopilotSessionLike>;
+    resumeSession(sessionId: string, config: ResumeSessionOptions): Promise<CopilotSessionLike>;
     listSessions(filter?: SessionListFilter): Promise<SessionMetadata[]>;
-    listModels(): Promise<ModelInfo[]>;
+    listModels(): Promise<Model[]>;
     getAuthStatus(): Promise<GetAuthStatusResponse>;
 }
 
@@ -60,8 +64,8 @@ export interface CopilotCliOptions {
     readonly env?: Readonly<Record<string, string | undefined>>;
     /** Working directory of the runtime process itself (sessions have their own `cwd`). */
     readonly cwd?: string;
-    readonly logLevel?: CopilotClientOptions['logLevel'];
-    /** A GitHub token, over the CLI's own login. The adapter never stores it; it goes to the runtime as an environment variable. */
+    readonly logLevel?: ClientObservabilityOptions['logLevel'];
+    /** A GitHub token, over the CLI's own login. The adapter never stores it; the SDK hands it to the runtime. */
     readonly gitHubToken?: string;
     /** Use the CLI's stored login (`copilot login`, `gh auth`). Default `true`; `false` when `gitHubToken` is set. */
     readonly useLoggedInUser?: boolean;
@@ -86,9 +90,9 @@ export interface CopilotCliSessionOptions extends CodingSessionOptions {
     readonly availableTools?: readonly string[] | ToolSet;
     readonly excludedTools?: readonly string[] | ToolSet;
     /** MCP servers the runtime should connect to, keyed by name. */
-    readonly mcpServers?: SessionConfig['mcpServers'];
-    /** A bring-your-own-key provider; such a session runs without a GitHub login. */
-    readonly provider?: ProviderConfig;
+    readonly mcpServers?: Readonly<Record<string, MCPServerConfig>>;
+    /** A bring-your-own-key provider; such a session runs without a GitHub login and needs a `model`. */
+    readonly provider?: CopilotProvider;
     /** Stream message and reasoning deltas. Default `true`. */
     readonly streaming?: boolean;
 }

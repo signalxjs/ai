@@ -9,7 +9,7 @@
  * policy here — the handler asks itself when nobody asked for this call.
  */
 
-import type { Tool, ToolInvocation, ToolResultObject } from '@github/copilot-sdk';
+import type { Tool, ToolInvocation, ToolResultObject } from '@microsoft/copilot-sdk';
 import type { AnyTool } from '@sigx/ai';
 import type { ToolStatus, TurnContext } from '@sigx/ai-agent';
 

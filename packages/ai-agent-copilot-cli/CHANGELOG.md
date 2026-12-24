@@ -6,6 +6,30 @@ follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: the adapter uses `@microsoft/copilot-sdk` 2**, because
+  `@github/copilot-sdk` is deprecated. Install `@microsoft/copilot-sdk` (peer
+  `>=2.0.0 <3`) and remove `@github/copilot-sdk`. The options of `copilotCli()`
+  and `session()` keep their names, except for what takes the SDK's own types:
+  - `provider` is the SDK's `NamedProviderConfig`; its `name` is optional. The
+    token limits, `modelId` and `wireModel` are no longer part of it, and the
+    session needs a `model`.
+  - `reasoningEffort` is any string, since a model can define its own levels.
+  - `copilotCli({ client })` takes a client of the new SDK. Create it with
+    `mode: 'coding-agent'` and `RuntimeConnection.forSpawnedStdio()`: by default
+    the SDK runs Copilot inside your process, where a crash ends your app.
+- Copilot still runs as a process of its own.
+
+### Added
+
+- Live output of a shell command on stderr arrives as `stderr`.
+
+### Fixed
+
+- The `manual` permission mode is set before every prompt, not only when a session
+  starts.
+
 ## [0.2.4] - 2026-12-24
 
 ### Security
