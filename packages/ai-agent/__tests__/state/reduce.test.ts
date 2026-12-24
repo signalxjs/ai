@@ -235,6 +235,21 @@ describe('reduceAgentEvent', () => {
         expect(t.ext).toEqual({ test: { names: ['a', 'c'] } });
     });
 
+    it('a new epoch opens the session again and drops the questions of the old one', () => {
+        seq = 0;
+        const t = reduceAll([
+            ev({ type: 'turn-start', turnId: 't1', input: [{ type: 'text', text: 'hi' }] }),
+            ev({ type: 'tool-call', turnId: 't1', callId: 'c1', name: 'read', input: {} }),
+            ev({ type: 'request', turnId: 't1', requestId: 'r1', kind: 'permission', callId: 'c1' }),
+            ev({ type: 'state', value: 'awaiting' })
+        ]);
+        reduceAgentEvent(t, { type: 'config', options: [], sessionId: 's', epoch: 2, seq: 1 });
+        expect(t.state).toBe('idle');
+        expect(t.requests).toEqual({});
+        expect(t.messages[0]!.parts[0]).not.toHaveProperty('requestId');
+        expect(t.messages).toHaveLength(1);
+    });
+
     it('is deterministic: reducing from any snapshot equals the full reduction', async () => {
         const agent = mockAgent({
             script: [[{ reasoning: 'hm', text: 'Hello there' }, { tool: { name: 'read', input: { p: 1 }, output: 'ok', permissionKey: 'read' } }, { ext: { ns: 'x', name: 'y', data: {} } }, { usage: { outputTokens: 3 } }]]

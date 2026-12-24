@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createEventLog, type AgentEvent } from '@sigx/ai-agent';
+import { createEventLog, ReplayGapError, type AgentEvent } from '@sigx/ai-agent';
 import { tick } from '../helpers';
 
 const state = (value: 'idle' | 'running') => ({ type: 'state' as const, value });
@@ -61,12 +61,28 @@ describe('createEventLog', () => {
         expect(got.map((e) => e.seq)).toEqual([1, 2]);
     });
 
-    it('throws when the requested start has left the buffer', () => {
+    it('throws when the requested start has left the buffer', async () => {
         const log = createEventLog({ sessionId: 's', bufferSize: 3 });
         for (let i = 0; i < 6; i++) log.append(state('idle'));
         expect(() => log.subscribe({ epoch: 1, seq: 1 })).toThrow(/cannot replay from \(1, 1\)/);
         // seq 3 is the edge: the buffer starts at 4, so "after 3" is complete.
         expect(() => log.subscribe({ epoch: 1, seq: 3 })).not.toThrow();
+        // The start of the session is an older epoch, and just as gone.
+        for (const from of [
+            { epoch: 0, seq: 0 },
+            { epoch: 1, seq: 0 }
+        ]) {
+            let gap: unknown;
+            try {
+                log.subscribe(from);
+            } catch (e) {
+                gap = e;
+            }
+            expect(gap).toBeInstanceOf(ReplayGapError);
+            expect(gap).toMatchObject({ code: 'protocol_error', oldest: { epoch: 1, seq: 3 } });
+        }
+        // What is left can be replayed from `oldest`.
+        expect((await take(log.subscribe({ epoch: 1, seq: 3 }), 1))[0]!.seq).toBe(4);
     });
 
     it('several subscribers each get every event; a stopped one is dropped', async () => {

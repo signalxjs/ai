@@ -7,7 +7,7 @@
  * a slow one is failed and dropped rather than stalling the turn.
  */
 
-import { AgentError } from '../protocol/index.js';
+import { AgentError, ReplayGapError } from '../protocol/index.js';
 import type { AgentEvent, UnstampedEvent } from '../protocol/index.js';
 import { createQueue, type AsyncQueue } from '../utils/queue.js';
 import type { EventCursor } from './agent.js';
@@ -22,8 +22,8 @@ export interface SessionLog {
     append(event: UnstampedEvent): AgentEvent;
     /**
      * Events after `from` (exclusive), replayed from the buffer, then live.
-     * Without `from`: live only. Throws `AgentError('protocol_error')` when
-     * `from` is older than the buffer keeps.
+     * Without `from`: live only. Throws `ReplayGapError` when events after
+     * `from` have left the buffer; its `oldest` is where a replay can start.
      */
     subscribe(from?: EventCursor): AsyncIterable<AgentEvent>;
     /** Start a new epoch (a resumed session); the replay buffer is cleared. */
@@ -79,14 +79,14 @@ export function createEventLog(options: EventLogOptions): SessionLog {
         subscribe(from) {
             let replay: AgentEvent[] = [];
             if (from) {
-                if (from.epoch < epoch) {
-                    replay = [...buffer];
-                } else if (from.epoch === epoch) {
+                if (from.epoch <= epoch) {
+                    // From an older epoch, all of this one is new.
+                    const after = from.epoch < epoch ? 0 : from.seq;
                     const oldest = buffer[0];
-                    if (oldest && oldest.seq > from.seq + 1) {
-                        throw new AgentError('protocol_error', `[sigx ai-agent] cannot replay from (${from.epoch}, ${from.seq}): the log now starts at seq ${oldest.seq}`);
+                    if (oldest && oldest.seq > after + 1) {
+                        throw new ReplayGapError(`[sigx ai-agent] cannot replay from (${from.epoch}, ${from.seq}): the log now starts at seq ${oldest.seq}`, { epoch, seq: oldest.seq - 1 });
                     }
-                    replay = buffer.filter((e) => e.seq > from.seq);
+                    replay = buffer.filter((e) => e.seq > after);
                 }
                 // A cursor from a LATER epoch than ours knows more than we do:
                 // treat it as live-only.

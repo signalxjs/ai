@@ -113,9 +113,21 @@ its `events(from)` sends the start message and yields the frames that follow.
 
 Coalescing (`coalesce: { maxDelayMs, maxBytes }`) merges runs of text deltas
 into one frame each to limit traffic — a sub-agent's nested deltas too, within
-their own part; off by default. Without an `eventLog`, a client whose cursor
-has left the in-memory buffer receives a `gap` frame and continues from the
-head — a `TranscriptStore` snapshot is the app's way to fill it.
+their own part; off by default.
+
+**When the start is gone.** A session keeps its last 2000 events in memory, and
+one long answer can be more. `session.subscribe(from)` throws a
+`ReplayGapError` when events after `from` are no longer there;
+`subscribe(error.oldest)` replays what is left. `serveSession` with an
+`eventLog` that was there from the start replays everything from the log.
+Without one, or when the log starts too late, the client receives a `gap` frame
+and then the events that are left. The same holds for a resumed session, which
+has only the events since the resume in memory: the log supplies the earlier
+ones, unless the harness repeats its history after a resume (ACP's
+`session/load`), which then stands for them. `remote.onGap(({ from, resumeAt }) => …)`
+says so, and a `TranscriptStore` snapshot is the app's way to fill it.
+`remote.subscribe(from)` throws the same error, also for events from before a
+client that connected live.
 
 **Steering and sub-agents cross the wire as they are locally.** A `prompt()`
 while a turn runs on a session with `steer` is sent like any prompt; the
@@ -430,7 +442,7 @@ import { useAgentSession } from '@sigx/ai-agent/app';
 const view = useAgentSession(session); // a local AgentSession, or a connectSession client
 
 // view.transcript · .messages · .state · .turn · .requests · .usage · .costUsd
-//     .config · .agents · .agentTree · .error · .live · .connected · .capabilities
+//     .config · .agents · .agentTree · .error · .truncated · .live · .connected · .capabilities
 // view.prompt(input, opts?) · .respond(requestId, decision) · .cancel() · .cancelAgent(agentId)
 //     .configure(patch) · .reconnect()
 
@@ -461,7 +473,9 @@ What it guarantees:
   fires no callback, while the turn itself carries on.
 - **Late join by default.** It subscribes from `{ epoch: 0, seq: 0 }`, so a
   second tab replays the conversation and then follows it live. Pass
-  `{ from: 'live' }` or an explicit cursor to start elsewhere.
+  `{ from: 'live' }` or an explicit cursor to start elsewhere. When the session
+  no longer has all of it, the view shows what is left and `view.truncated` is
+  `true` — the place for a "the beginning is missing" line.
 - **Extensions plug in**: `useAgentSession(session, { extensions: [codingExtension()] })`
   uses the same `createReducer` plugins the headless reducer takes.
 - **Actions never reject.** A busy session or a broken transport lands in

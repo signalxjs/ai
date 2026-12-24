@@ -20,14 +20,16 @@
  *
  * Subscribing from `{ epoch: 0, seq: 0 }` by default makes a late joiner
  * replay the session from its start: a second tab reaches the same transcript
- * as the first, which is what `(epoch, seq)` is for.
+ * as the first, which is what `(epoch, seq)` is for. A session keeps only its
+ * latest events, so after a long one the replay starts later: the view folds
+ * what is left and says so in `truncated`.
  */
 
 import { signal, untrack } from '@sigx/reactivity';
 import { getCurrentInstance } from '@sigx/runtime-core';
 import type { Usage } from '@sigx/ai';
 import type { AgentCapabilities, AgentEvent, ConfigOption, Decision, PromptInput, SessionState } from '../protocol/index.js';
-import { AgentError } from '../protocol/index.js';
+import { AgentError, ReplayGapError } from '../protocol/index.js';
 import type { AgentSession, EventCursor, PromptOptions, TurnResult } from '../session/index.js';
 import type { AgentMessage, AgentNode, AgentState, AgentTranscript, OpenRequest, ReducerExtension, TranscriptError, TurnState } from '../state/index.js';
 import { agentTree, createReducer, createTranscript } from '../state/index.js';
@@ -76,6 +78,13 @@ export interface AgentSessionView {
     /** The same as a tree (`agentTree(transcript)`): root agents with their children. */
     readonly agentTree: readonly AgentNode[];
     readonly error: TranscriptError | undefined;
+    /**
+     * Events are missing from the transcript: the session no longer had
+     * everything after `from`, or a `connectSession` client could not catch up
+     * completely. The view goes on with what is left. `from: 'live'` alone does not set
+     * it: that asks for nothing from before.
+     */
+    readonly truncated: boolean;
     /** Following the session: false before mount (and during SSR), false again after unmount. */
     readonly live: boolean;
     /**
@@ -120,7 +129,7 @@ export function useAgentSession(source: AgentSessionSource, options: UseAgentSes
     const client = source as Partial<AgentSessionClient>;
     // A client reports its transport; a local session is "connected" while followed.
     const hasStatus = typeof client.onStatusChange === 'function';
-    const status = signal({ live: false, connected: hasStatus && client.status === 'connected' });
+    const status = signal({ live: false, truncated: false, connected: hasStatus && client.status === 'connected' });
     const reduce = createReducer(options.extensions ? { extensions: options.extensions } : {});
 
     let iterator: AsyncIterator<AgentEvent> | null = null;
@@ -150,11 +159,29 @@ export function useAgentSession(source: AgentSessionSource, options: UseAgentSes
         options.onError?.(error);
     }
 
+    function truncate(): void {
+        if (stopped) return;
+        untrack(() => {
+            status.truncated = true;
+        });
+    }
+
+    /** From `from`, or from as far back as the session still goes. */
+    function subscribeKept(from: EventCursor | undefined): AsyncIterable<AgentEvent> {
+        try {
+            return source.subscribe(from);
+        } catch (e) {
+            if (!(e instanceof ReplayGapError)) throw e;
+            truncate();
+            return source.subscribe(e.oldest);
+        }
+    }
+
     function follow(): void {
         const from = options.from === 'live' ? undefined : (options.from ?? { epoch: 0, seq: 0 });
         let events: AsyncIterable<AgentEvent>;
         try {
-            events = source.subscribe(from);
+            events = subscribeKept(from);
         } catch (e) {
             fail(e);
             return;
@@ -215,13 +242,18 @@ export function useAgentSession(source: AgentSessionSource, options: UseAgentSes
     /** A client's transport status: `connected` follows it; `lost` is an error the user can act on. */
     function watch(): void {
         if (!hasStatus) return;
-        unwatch = client.onStatusChange!((value) => {
+        const offGap = client.onGap?.(truncate);
+        const offStatus = client.onStatusChange!((value) => {
             if (stopped) return;
             untrack(() => {
                 status.connected = value === 'connected';
             });
             if (value === 'lost') fail(new AgentError('protocol_error', `[sigx ai-agent] the connection to session "${source.id}" was lost`, true));
         });
+        unwatch = () => {
+            offGap?.();
+            offStatus();
+        };
         untrack(() => {
             status.connected = client.status === 'connected';
         });
@@ -267,6 +299,9 @@ export function useAgentSession(source: AgentSessionSource, options: UseAgentSes
         },
         get agentTree() {
             return agentTree(transcript);
+        },
+        get truncated() {
+            return status.truncated;
         },
         get error() {
             return transcript.error;

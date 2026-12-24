@@ -114,7 +114,11 @@ export interface AgentSession {
     cancel(target?: CancelTarget): Promise<void>;
     /** Change a `config` option (`config` capability). */
     configure?(patch: Readonly<Record<string, string>>): Promise<void>;
-    /** Every event from `from` (exclusive) on; without `from`, live from now. */
+    /**
+     * Every event from `from` (exclusive) on; without `from`, live from now.
+     * A session keeps only its latest events: throws `ReplayGapError` when some
+     * after `from` are gone, and `subscribe(error.oldest)` replays the rest.
+     */
     subscribe(from?: EventCursor): AsyncIterable<AgentEvent>;
     close(): Promise<void>;
 }

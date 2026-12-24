@@ -10,7 +10,8 @@ import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineTool, type JsonSchema, type StandardSchemaV1 } from '@sigx/ai';
-import { allowAll, denyAll, AgentError, createGrants, createReducer, createTranscript, firstMatch, resolveRequest, type AgentEvent, type PolicyContext, type PolicyRequest } from '@sigx/ai-agent';
+import { allowAll, denyAll, AgentError, createGrants, createReducer, createTranscript, firstMatch, memoryEventLog, resolveRequest, type AgentEvent, type PolicyContext, type PolicyRequest } from '@sigx/ai-agent';
+import { serveSession } from '@sigx/ai-agent/wire';
 import { allowCategories, codingState, codingExtension, denyOutside } from '@sigx/ai-agent/coding';
 import { acp, gemini, cursor, claudeCodeAcp, codexAcp, copilotAcp, ACP_BASE_CAPABILITIES, type AcpToolCallUpdate } from '@sigx/ai-agent-acp';
 import { fakeAcpAgent, FULL_CAPABILITIES, type FakeAcp } from './fake-acp-agent';
@@ -464,6 +465,15 @@ describe('acp(): sessions and turns', () => {
         const s3 = await loading.agent.session({ cwd, resume: { agent: 'acp', v: 1, id: 'old-1', data: { cwd, epoch: 3 } } });
         const all = collect(s3.subscribe({ epoch: 0, seq: 0 }));
         await s3.prompt('now').result;
+        // Served to a client that asks for the start: the loaded history is the
+        // earlier conversation, so the log's copy of it is not sent as well.
+        const eventLog = memoryEventLog();
+        await eventLog.append({ type: 'user-message', messageId: 'u:u1', parts: [{ type: 'text', text: 'earlier question' }], sessionId: s3.id, epoch: 3, seq: 1 });
+        const served = serveSession(s3, { agentId: 'acp', capabilities: loading.agent.capabilities, eventLog });
+        const frames = await collect(served.events({ epoch: 0, seq: 0 }, { signal: AbortSignal.timeout(50) }));
+        expect(frames.map((f) => f.kind).slice(0, 2)).toEqual(['hello', 'event']);
+        expect(frames.filter((f) => f.kind === 'event' && f.event.type === 'user-message')).toHaveLength(2);
+        await served.close();
         await s3.close();
         const history = (await all).filter((e) => e.epoch === 4 && e.turnId === undefined);
         expect(types(history).slice(0, 5)).toEqual(['user-message', 'part-start', 'part-delta', 'part-end', 'tool-call']);
