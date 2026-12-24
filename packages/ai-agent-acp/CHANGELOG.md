@@ -6,6 +6,39 @@ follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-24
+
+### Security
+
+- A policy now sees every file that a permission request names, also those
+  outside the agent's own input.
+- `fs` and `terminal` check where a path really leads, so a link can't take the
+  agent out of the session's directories.
+- A "yes, for the session" covers exactly what was asked. For a terminal, it
+  covered every later use of the same program.
+
+### Changed
+
+- The `permissionKey` of a permission request names all files of the call, or,
+  for a command and for a call without files, its whole input. For
+  `terminal/create` it is the command with its arguments, folder and
+  environment. A "yes, for the session" covers just that, so users can see more
+  questions than before.
+- An allow selects `allow_once`, also for the session: the session remembers it,
+  and the agent asks again. `allow_always` is only selected when the agent
+  offers no other way to say yes.
+
+### Fixed
+
+- The question for `terminal/create` shows the environment variables the agent
+  wants to set (`input.env`).
+- A policy sees every file a permission request names: all `locations` and the
+  paths of its diffs are in the request's `input`, beside the agent's own
+  fields. What the request leaves out is taken from the tool call announced
+  before it.
+- `fs` and `terminal` use the real path of a file or folder when they check that
+  it is inside the session's directories. A `cwd` that is itself a link works.
+
 ## [0.2.3] - 2026-12-23
 
 ### Changed

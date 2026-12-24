@@ -6,6 +6,13 @@ All notable changes to `@sigx/json-ui` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-24
+
+### Changed
+
+- Version bump in lockstep with `@sigx/ai-agent` 0.2.4. No code change
+  in this package.
+
 ## [0.2.3] - 2026-12-23
 
 ### Security

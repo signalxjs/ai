@@ -40,7 +40,7 @@ await agent.dispose(); // kills the app-server tree, on Windows too
 | `subAgentActivity` | a `started` activity for a thread not yet seen is the spawn (Codex 0.154 reports it this way): `tool-call { name: 'collab/spawnAgent' }` under the activity's id, with the thread's `agent-start` bound to it; every activity is an `agent-update` for its thread (`started` / `interacted` → `running` with the kind as `summary`, `interrupted` → `cancelled`, `completed`); a thread first seen through another kind is announced without a spawning call |
 | a sub-agent thread's own `turn/*`, `item/*` and deltas | the same parts and tool calls, nested under the spawn call (`parentCallId`), spoken by the agent (`actor`: its nickname, role, or the last segment of its path); its requests go through your policy with the same `parentCallId`; its `thread/tokenUsage/updated` is `agent-update.usage`, never the host's `usage` |
 | `turn/plan/updated` | `coding.plan` |
-| `item/commandExecution/requestApproval`, `item/fileChange/requestApproval`, `item/permissions/requestApproval` | `request { kind: 'permission' }` through your policy → `accept` / `acceptForSession` / `decline` / `cancel` |
+| `item/commandExecution/requestApproval`, `item/fileChange/requestApproval`, `item/permissions/requestApproval` | `request { kind: 'permission' }` through your policy → `accept` / `decline` / `cancel` |
 | `item/tool/requestUserInput` | `request { kind: 'input' }` |
 | `item/tool/call` | your tool, through the policy, then `AnyTool.run` |
 | `thread/tokenUsage/updated` | `usage { scope: 'turn' }` and `usage { scope: 'session' }` |
@@ -92,7 +92,8 @@ With a `policy`, sessions default to `approvalPolicy: 'untrusted'` and
 `sandbox: 'workspace-write'` — the strictest settings under which Codex still
 asks for everything it can ask for. Codex auto-runs commands it deems trusted
 without asking, so the adapter declares `permissions: 'harness-filtered'`.
-Session-scoped grants (`scope: 'session'` → `acceptForSession`) live in the
+Session-scoped grants (`scope: 'session'`) cover exactly what was asked. Codex
+hears a plain `accept` and asks again, which the grant answers. They live in the
 session's memory; nothing is written to Codex's trust settings.
 
 ## Transport

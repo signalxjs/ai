@@ -1,12 +1,16 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
+import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { defineTool, type JsonSchema, type StandardSchemaV1 } from '@sigx/ai';
 import { allowAll, denyAll, createTranscript, createReducer, type AgentEvent, type AgentSession, type AgentTurn, type SessionRef } from '@sigx/ai-agent';
 import { codingExtension, codingState } from '@sigx/ai-agent/coding';
 import { checkEventInvariants } from '@sigx/ai-agent/testing';
+import type { PermissionRequest } from '@github/copilot-sdk';
 import { copilotCli, COPILOT_CLI_CAPABILITIES, COPILOT_CLI_NS, configOptions, toClientOptions, toErrorCode, toPolicyRequest, toCopilotDecision, answerText, toModelValues, toUsage } from '@sigx/ai-agent-copilot-cli';
 import { fakeClient, say, MODELS, type TurnProgram, type FakeClientOptions } from './fake-client';
+import { pathNamer } from '../src/permissions';
 
 function schema<T>(check: (v: unknown) => v is T, json: JsonSchema): StandardSchemaV1<T, T> {
     return { '~standard': { version: 1, vendor: 'test', validate: (v) => (check(v) ? { value: v } : { issues: [{ message: 'invalid' }] }), jsonSchema: { input: () => json, output: () => json } } };
@@ -31,6 +35,7 @@ async function drain(turn: AgentTurn, onEvent?: (e: AgentEvent, i: number) => Pr
     }
     return { events, result: await turn.result };
 }
+const tick = (ms = 0) => new Promise<void>((r) => setTimeout(r, ms));
 const types = (events: AgentEvent[]) => events.map((e) => e.type);
 const textOf = (events: AgentEvent[]) => events.filter((e): e is Extract<AgentEvent, { type: 'part-delta' }> => e.type === 'part-delta').map((e) => e.delta).join('');
 const updates = (events: AgentEvent[], callId?: string) => events.filter((e): e is Extract<AgentEvent, { type: 'tool-update' }> => e.type === 'tool-update' && (callId === undefined || e.callId === callId)).map((u) => u.status);
@@ -163,7 +168,7 @@ describe('@sigx/ai-agent-copilot-cli', () => {
             expect(events.find((e): e is Extract<AgentEvent, { type: 'request-resolved' }> => e.type === 'request-resolved')).toMatchObject({ outcome: 'deny' });
         });
 
-        it('asks the policy itself when the runtime skipped the ask, and a session grant is offered as approve-for-session', async () => {
+        it('asks the policy itself when the runtime skipped the ask, and a session grant stays with the session', async () => {
             const asked: unknown[] = [];
             const { session, fake } = await open(
                 async (ctx) => {
@@ -179,7 +184,7 @@ describe('@sigx/ai-agent-copilot-cli', () => {
             // The policy answered both without a client, so only the resolutions show.
             const resolved = events.filter((e): e is Extract<AgentEvent, { type: 'request-resolved' }> => e.type === 'request-resolved');
             expect(resolved.map((r) => [r.outcome, r.scope, r.by])).toEqual([['allow', 'session', 'policy'], ['allow', 'session', 'policy']]);
-            expect(asked).toEqual([{ kind: 'approve-for-session' }]);
+            expect(asked).toEqual([{ kind: 'approve-once' }]);
             const call = events.find((e): e is Extract<AgentEvent, { type: 'tool-call' }> => e.type === 'tool-call' && e.name === 'echo')!;
             expect(updates(events, call.callId)).toEqual(['pending', 'in_progress', 'completed']);
             expect(fake.sessions[0]!.config.tools!.map((t) => t.name)).toEqual(['echo']);
@@ -221,17 +226,55 @@ describe('@sigx/ai-agent-copilot-cli', () => {
             expect(toPolicyRequest({ kind: 'write', fileName: 'a.ts', diff: '+1', intention: 'edit', canOfferSessionApproval: false })).toMatchObject({ toolName: 'write', category: 'edit', permissionKey: 'write:a.ts', input: { path: 'a.ts', diff: '+1' } });
             expect(toPolicyRequest({ kind: 'read', path: '/etc/hosts', intention: 'look' })).toMatchObject({ toolName: 'read', category: 'read', permissionKey: 'read:/etc/hosts' });
             expect(toPolicyRequest({ kind: 'url', url: 'https://x.y', intention: 'fetch' })).toMatchObject({ toolName: 'fetch', category: 'fetch', permissionKey: 'fetch:https://x.y' });
-            expect(toPolicyRequest({ kind: 'mcp', serverName: 'gh', toolName: 'issues', toolTitle: 'List issues', readOnly: true, args: { q: 1 } })).toMatchObject({ toolName: 'gh/issues', source: 'mcp', annotations: { readOnly: true }, input: { q: 1 }, permissionKey: 'mcp:gh/issues' });
+            expect(toPolicyRequest({ kind: 'mcp', serverName: 'gh', toolName: 'issues', toolTitle: 'List issues', readOnly: true, args: { q: 1 } })).toMatchObject({ toolName: 'gh/issues', source: 'mcp', annotations: { readOnly: true }, input: { q: 1 }, permissionKey: 'mcp:gh/issues:{"q":1}' });
             expect(toPolicyRequest({ kind: 'custom-tool', toolName: 'echo', toolDescription: 'Echoes.', args: {} })).toMatchObject({ toolName: 'echo', source: 'client', permissionKey: 'tool:echo' });
-            expect(toPolicyRequest({ kind: 'memory', fact: 'likes tabs' })).toMatchObject({ toolName: 'memory', category: 'other', permissionKey: 'memory' });
+            expect(toPolicyRequest({ kind: 'memory', fact: 'likes tabs' })).toMatchObject({ toolName: 'memory', category: 'other', permissionKey: 'memory:{"fact":"likes tabs"}' });
             expect(toPolicyRequest({ kind: 'hook', toolName: 'lint', hookMessage: 'run lint' })).toMatchObject({ toolName: 'lint', category: 'other', message: 'run lint' });
             expect(toPolicyRequest({ kind: 'factory' } as never)).toMatchObject({ toolName: 'factory', category: 'other' });
         });
 
-        it('turns decisions into Copilot’s: once, for the session (only when offered), reject with feedback, cancel', () => {
+        it('a grant for one call does not cover the same tool with another input, or outside the sandbox', () => {
+            const key = (request: object) => toPolicyRequest(request as never).permissionKey;
+            const mcp = { kind: 'mcp', serverName: 'gh', toolName: 'merge', toolTitle: 'Merge', readOnly: false };
+            expect(key({ ...mcp, args: { n: 1 } })).not.toBe(key({ ...mcp, args: { n: 2 } }));
+            expect(key({ kind: 'memory', fact: 'a' })).not.toBe(key({ kind: 'memory', fact: 'b' }));
+            expect(key({ kind: 'hook', toolName: 'lint', toolArgs: { a: 1 } })).not.toBe(key({ kind: 'hook', toolName: 'lint', toolArgs: { a: 2 } }));
+            expect(key({ kind: 'extension-management', operation: 'add', toolCallId: '1' })).toBe(key({ kind: 'extension-management', operation: 'add', toolCallId: '2' }));
+            expect(key({ kind: 'extension-management', operation: 'add' })).not.toBe(key({ kind: 'extension-management', operation: 'remove' }));
+            const shell = { kind: 'shell', fullCommandText: 'ls', intention: 'list', commands: [], possiblePaths: [], possibleUrls: [], hasWriteFileRedirection: false, canOfferSessionApproval: true };
+            expect(key(shell)).toBe('shell:ls');
+            expect(key({ ...shell, requestSandboxBypass: true })).toBe('shell:ls (outside the sandbox)');
+            expect(toPolicyRequest({ ...shell, requestSandboxBypass: true } as never).input).toMatchObject({ command: 'ls', sandboxBypass: true });
+        });
+
+        it('a write names every file it plans, a read the file it resolves to', () => {
+            const base = { diff: '', intention: 'edit', canOfferSessionApproval: true };
+            const file = (path: string) => ({ path, content: '' });
+            const two = toPolicyRequest({ kind: 'write', fileName: '/repo/a', ...base, fileEdits: [{ before: file('/repo/a'), after: file('/x/b') }, { after: file('/repo/c') }] });
+            expect(two).toMatchObject({ input: { path: '/repo/a', paths: ['/x/b', '/repo/c'] }, permissionKey: 'write:["/repo/a","/x/b","/repo/c"]' });
+            expect(toPolicyRequest({ kind: 'write', fileName: '/repo/a', ...base, fileEdits: [{ after: file('/repo/a') }] })).toMatchObject({ permissionKey: 'write:/repo/a' });
+            const read = toPolicyRequest({ kind: 'read', path: '/repo/link', intention: 'look', resolvedPath: '/x/file' });
+            expect(read).toMatchObject({ input: { path: '/repo/link', paths: ['/x/file'] }, permissionKey: 'read:["/repo/link","/x/file"]' });
+            expect(toPolicyRequest({ kind: 'read', path: '/repo/a', intention: 'look', resolvedPath: '/repo/a' })).toMatchObject({ permissionKey: 'read:/repo/a' });
+        });
+
+        it('a real path inside a linked folder is written the way the app named the folder', async () => {
+            const base = await realpath(await mkdtemp(join(tmpdir(), 'sigx-cp-')));
+            try {
+                await mkdir(join(base, 'real', 'src'), { recursive: true });
+                await symlink(join(base, 'real'), join(base, 'cwd'), 'junction');
+                const name = pathNamer(join(base, 'cwd'));
+                expect(name(join(base, 'real', 'src', 'a.ts'))).toBe(join(base, 'cwd', 'src', 'a.ts'));
+                expect(name(join(base, 'other'))).toBe(join(base, 'other'));
+                expect(pathNamer(join(base, 'gone'))(join(base, 'real'))).toBe(join(base, 'real'));
+            } finally {
+                await rm(base, { recursive: true, force: true });
+            }
+        });
+
+        it('turns decisions into Copilot’s: once (also for the session), reject with feedback, cancel', () => {
             expect(toCopilotDecision({ type: 'permission', outcome: 'allow', scope: 'once' })).toEqual({ kind: 'approve-once' });
-            expect(toCopilotDecision({ type: 'permission', outcome: 'allow', scope: 'session' })).toEqual({ kind: 'approve-for-session' });
-            expect(toCopilotDecision({ type: 'permission', outcome: 'allow', scope: 'session' }, false)).toEqual({ kind: 'approve-once' });
+            expect(toCopilotDecision({ type: 'permission', outcome: 'allow', scope: 'session' })).toEqual({ kind: 'approve-once' });
             expect(toCopilotDecision({ type: 'permission', outcome: 'deny', scope: 'once', message: 'no' })).toEqual({ kind: 'reject', feedback: 'no' });
             expect(toCopilotDecision({ type: 'cancel' })).toMatchObject({ kind: 'reject' });
         });
@@ -660,6 +703,80 @@ describe('@sigx/ai-agent-copilot-cli', () => {
             expect(toClientOptions({ gitHubToken: 'ghp_x', useLoggedInUser: true })).toMatchObject({ useLoggedInUser: true });
             expect(toClientOptions({ env: { A: '1' }, cwd: '/w', baseDirectory: '/home', logLevel: 'error' })).toMatchObject({ env: { A: '1' }, workingDirectory: '/w', baseDirectory: '/home', logLevel: 'error' });
             expect(toClientOptions({ useLoggedInUser: false })).toMatchObject({ useLoggedInUser: false });
+        });
+
+        describe('the permission mode', () => {
+            const ref: SessionRef = { agent: 'copilot-cli', v: 1, id: 'cp_1' };
+            const LS = { kind: 'shell', fullCommandText: 'ls', intention: 'list', commands: [], possiblePaths: [], possibleUrls: [], hasWriteFileRedirection: false, canOfferSessionApproval: true, toolCallId: 'sh1' } satisfies PermissionRequest;
+
+            it('is manual when a resumed session starts', async () => {
+                const asked: unknown[] = [];
+                const answers: unknown[] = [];
+                const { fake, session } = await open(async (ctx) => void answers.push(await ctx.ask(LS)), {
+                    fake: { savedMode: 'allow-all' },
+                    session: { resume: ref, policy: (r: { toolName?: string }) => (asked.push(r.toolName), { type: 'permission', outcome: 'deny', scope: 'once' }) }
+                });
+                expect(fake.sessions[0]!.mode).toBe('manual');
+                await drain(session.prompt('go'));
+                expect(asked).toEqual(['shell']);
+                expect(answers).toMatchObject([{ kind: 'reject' }]);
+            });
+
+            it.each([
+                ['a new session', {}],
+                ['a resumed session', { resume: ref }]
+            ])('refuses %s when it cannot be set', async (_name, options) => {
+                for (const [fakeOptions, message] of [
+                    [{ setMode: new Error('no such method') }, /did not set the "manual" permission mode: no such method/],
+                    [{ setMode: 'allow-all' }, /keeps it in "allow-all"/],
+                    [{ oldSdk: true }, /install 1\.0\.13 or later/]
+                ] as const) {
+                    const fake = fakeClient(say('x'), fakeOptions);
+                    const agent = copilotCli({ client: fake.client });
+                    await expect(agent.session({ cwd: '/repo', ...options })).rejects.toMatchObject({ code: 'protocol_error', message: expect.stringMatching(message) });
+                    expect(fake.sessions[0]!.disconnects).toBe(1);
+                }
+            });
+
+            it('is set back when it changes during a session', async () => {
+                const { fake, finish } = await open(say('x'));
+                fake.sessions[0]!.emit('session.permissions_changed', { mode: 'allow-all', previousMode: 'manual' });
+                await tick();
+                expect(fake.sessions[0]!.mode).toBe('manual');
+                await finish();
+            });
+
+            it('is set back when it changes just before the session is ready', async () => {
+                const { client, sessions } = fakeClient(say('x'));
+                const agent = copilotCli({
+                    client: {
+                        ...client,
+                        async createSession(config) {
+                            const s = await client.createSession(config);
+                            const permissions = { setMode: async (p: { mode: 'manual' }) => (await s.rpc.permissions.setMode(p), sessions[0]!.emit('session.permissions_changed', { mode: 'allow-all', previousMode: 'manual' }), { success: true, mode: 'manual' }) };
+                            return new Proxy(s, { get: (t, k) => (k === 'rpc' && sessions[0]!.mode === 'manual' && !raced ? ((raced = true), { permissions }) : Reflect.get(t, k)) });
+                        }
+                    }
+                });
+                let raced = false;
+                await agent.session({ cwd: '/repo' });
+                await tick();
+                expect(raced).toBe(true);
+                expect(sessions[0]!.mode).toBe('manual');
+            });
+
+            it('ends the session when it cannot be set back', async () => {
+                const options: { setMode?: Error } = {};
+                const { fake, session, all, settle } = await open((ctx) => ctx.abortRequested, { fake: options });
+                const turn = session.prompt('go');
+                await tick(5);
+                options.setMode = new Error('gone');
+                fake.sessions[0]!.emit('session.permissions_changed', { mode: 'allow-all', previousMode: 'manual' });
+                expect(await turn.result).toMatchObject({ stopReason: 'error', error: { code: 'protocol_error' } });
+                await settle();
+                expect(all.at(-1)).toMatchObject({ type: 'state', value: 'closed' });
+                expect(fake.sessions[0]!.disconnects).toBe(1);
+            });
         });
 
         it('requires the SDK when no client is given', async () => {

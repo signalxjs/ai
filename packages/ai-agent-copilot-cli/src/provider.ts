@@ -15,6 +15,7 @@ import type { AnyTool } from '@sigx/ai';
 import type { Agent, AgentCapabilities, ConfigValue, SessionSummary } from '@sigx/ai-agent';
 import { AgentError, capabilities } from '@sigx/ai-agent';
 import type { CopilotClientLike, CopilotCliOptions, CopilotCliSessionOptions } from './options.js';
+import { setManualMode } from './permissions.js';
 import { toClientOptions, toModelValues, toSessionConfig } from './request.js';
 import { createCopilotSession, type CopilotSession } from './session.js';
 
@@ -112,6 +113,13 @@ export function copilotCli(options: CopilotCliOptions = {}): CopilotCliAgent {
         sessions.set(sessionId, session);
         try {
             const sdk = resume ? await conn.client.resumeSession(sessionId, config) : await conn.client.createSession({ ...config, sessionId });
+            // Before anything can be sent: a prompt needs the attached session.
+            try {
+                await setManualMode(sdk);
+            } catch (e) {
+                await sdk.disconnect().catch(() => {});
+                throw e;
+            }
             session.attach(sdk);
         } catch (e) {
             sessions.delete(sessionId);
