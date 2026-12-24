@@ -235,14 +235,18 @@ the session's when absent), `maxTurns` as its step budget — through
 definition's name as `kind`, its events nested under the call, a request it
 raises answered through the host's `respond()`, `cancel({ agentId })`. The
 delegate is governed the way the host session is (same `policy`,
-`interactive`, `requestTimeoutMs`). A definition's `model` is a harness
-alias; this engine has one model and ignores it. A name that is not a valid
-tool name, collides with a tool, or names a tool the session does not have is
-refused at `session()` time with `protocol_error`.
+`interactive`, `requestTimeoutMs`). A `model` the agent does not offer (see
+"Switching model") leaves the delegate on the session's model. A name that is
+not a valid tool name, collides with a tool, or names a tool the session does
+not have is refused at `session()` time with `protocol_error`.
+
+Starting a sub-agent is a tool call without annotations, so `allowReadOnly`
+alone has no opinion on it: a person is asked, and a session that is not
+interactive refuses it. Name it to let it run:
 
 ```ts
 const session = await agent.session({
-    policy: allowReadOnly,
+    policy: firstMatch(allowTools(['reviewer']), allowReadOnly),
     agents: {
         reviewer: { description: 'Reviews a diff for correctness.', prompt: 'You review code. Be terse.', tools: ['read_file'], maxTurns: 4 }
     }
@@ -518,12 +522,13 @@ step, and the rest of the script continues in that message.
 An adapter is a mapping from a harness onto the contract; the conformance
 suite checks the contract's invariants (gapless `seq`, one `turn-end` per turn,
 every request resolved exactly once, replay equality, cancel → `cancelled`, …)
-through twenty-five scenarios: `text`, `tool-permission`, `headless-deny`,
+through twenty-six scenarios: `text`, `tool-permission`, `headless-deny`,
 `tool-error`, `slow-tool`, `model-error`, `resume`, `input-request`,
 `structured-output`, `support-agent`, `busy-session`, `session-grant`,
-`request-timeout`, `configure`, `fork`, `list-sessions`, `late-join`,
-`portable-resume`, `prompt-after-close`, `respond-unknown`, `usage`,
-`delegate-tree`, `delegate-cancel`, `delegate-request` and `steer`. Each
+`request-timeout`, `streaming-tool-input`, `configure`, `fork`,
+`list-sessions`, `late-join`, `portable-resume`, `prompt-after-close`,
+`respond-unknown`, `usage`, `delegate-tree`, `delegate-cancel`,
+`delegate-request` and `steer`. Each
 scenario tells your factory what the agent must do — for a real harness that is
 a recorded fixture or a fake peer; the suite plays the client. A case that needs
 a capability the agent lacks is skipped with the reason (pass `capabilities` so

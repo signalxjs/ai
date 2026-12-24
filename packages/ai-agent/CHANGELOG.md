@@ -6,6 +6,12 @@ follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- README: a sub-agent definition's `model` picks from the agent's `models`,
+  the `reviewer` example lets the sub-agent start, and the list of conformance
+  scenarios is complete.
+
 ## [0.2.3] - 2026-12-23
 
 ### Changed
