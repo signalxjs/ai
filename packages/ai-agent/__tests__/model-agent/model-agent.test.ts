@@ -144,6 +144,25 @@ describe('modelAgent', () => {
         expect(textOf(await collect(turn))).toBe('');
     });
 
+    it.each([
+        ['without a policy', undefined],
+        ['with a policy', allowReadOnly]
+    ])('cancelling while a person is asked resolves the question, %s', async (_name, policy) => {
+        const { agent } = agentWith({ script: [{ toolCalls: [{ name: 'echo', input: {}, id: 'c1' }] }, { text: 'never' }] });
+        const session = await agent.session(policy ? { policy } : {});
+        const all = collect(session.subscribe({ epoch: 0, seq: 0 }));
+        const turn = session.prompt('go');
+        for await (const e of turn) if (e.type === 'request') await session.cancel();
+        expect((await turn.result).stopReason).toBe('cancelled');
+        await session.close();
+        const events = await all;
+        checkEventInvariants(events, { fromStart: true });
+        const transcript = createTranscript(session.id);
+        for (const e of events) reduceAgentEvent(transcript, e);
+        expect(transcript.requests).toEqual({});
+        expect(types(events).indexOf('request-resolved')).toBeLessThan(types(events).indexOf('turn-end'));
+    });
+
     it('model errors, refusals and the step limit map onto stop reasons', async () => {
         const failing = agentWith({ script: [{ text: 'partial', error: 'the model is down' }] });
         const r1 = await drain((await failing.agent.session()).prompt('go'));

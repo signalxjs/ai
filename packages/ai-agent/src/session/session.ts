@@ -178,6 +178,8 @@ export function createSessionCore(options: SessionCoreOptions): SessionCore {
                                 },
                                 awaitClient: (requestId, signal) =>
                                     new Promise<Decision>((resolve, reject) => {
+                                        // Asked after the turn ended (a slow policy): nobody will answer.
+                                        if (driver.ended) return reject(abortError(signal));
                                         // Settle once, and drop the abort listener either way — a
                                         // session answers many requests over its life.
                                         const onAbort = () => entry.reject(abortError(signal));
@@ -206,8 +208,12 @@ export function createSessionCore(options: SessionCoreOptions): SessionCore {
                     };
                     return run(driver, ctx);
                 },
+                ...(options.now ? { now: options.now } : {}),
                 onSettle: () => {
                     if (current === turn) current = null;
+                    // `turn-end` closed the turn's open requests; let their askers go
+                    // too, so a late answer cannot approve anything.
+                    for (const p of [...pending.values()]) p.reject(new AgentError('protocol_error', `[sigx ai-agent] turn "${turnId}" ended`));
                     if (__DEV__ && queuedSteers.length) console.warn(`[sigx ai-agent] turn "${turnId}" ended with ${queuedSteers.length} steering input(s) its run never consumed (no ctx.onSteer)`);
                     steerHandler = null;
                     queuedSteers = [];

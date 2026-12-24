@@ -6,6 +6,15 @@ follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Cancelling a turn while a person is asked no longer leaves the question open
+  in the transcript when the session has a `policy`. Every request that is
+  still open when a turn ends is now resolved with `outcome: 'cancel'` before
+  the `turn-end`, for every adapter.
+- An answer that comes after the turn has ended is ignored. It could still run
+  the tool, or allow it for the rest of the session.
+
 ## [0.2.3] - 2026-12-23
 
 ### Changed

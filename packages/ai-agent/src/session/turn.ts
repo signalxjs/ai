@@ -7,6 +7,8 @@
  * both work whether or not anyone iterates. `end()` closes the turn with a
  * `turn-end`; a run that aborts ends `cancelled`, one that throws ends
  * `error`, one that forgets to end is a protocol error — never a hang.
+ * A request still open when the turn ends is resolved with `cancel` first, so
+ * no question outlives its turn.
  */
 
 import type { AgentEvent, PromptPart, StopReason, UnstampedEvent } from '../protocol/index.js';
@@ -50,6 +52,8 @@ export interface CreateTurnOptions {
     run(driver: TurnDriver): Promise<void>;
     /** Called once with the result, after `turn-end` is in the log. */
     onSettle?(result: TurnResult): void;
+    /** The clock for `at` on a request the turn's end resolves. Default `Date.now`. */
+    readonly now?: () => number;
 }
 
 export interface ManagedTurn extends AgentTurn {
@@ -65,6 +69,8 @@ export function createTurn(options: CreateTurnOptions): ManagedTurn {
     let ended = false;
     let settled = false;
     let startSeq = 0;
+    /** requestId → the sub-agent call it was raised under, for every `request` without its `request-resolved`. */
+    const openRequests = new Map<string, string | undefined>();
     let resolveResult!: (r: TurnResult) => void;
     const result = new Promise<TurnResult>((resolve) => {
         resolveResult = resolve;
@@ -79,10 +85,14 @@ export function createTurn(options: CreateTurnOptions): ManagedTurn {
         if (ended) {
             // Dropped, but returned in the same shape a live event would have —
             // `seq: -1` is the tell.
-            if (__DEV__) console.warn(`[sigx ai-agent] event "${event.type}" emitted after turn "${turnId}" ended; dropped`);
+            // The asker of a request that `end()` resolved still reports it; that one is expected.
+            const reported = event.type === 'request-resolved' && openRequests.has(event.requestId);
+            if (__DEV__ && !reported) console.warn(`[sigx ai-agent] event "${event.type}" emitted after turn "${turnId}" ended; dropped`);
             return { ...contextual, sessionId: log.sessionId, epoch: log.epoch, seq: -1 };
         }
         const stamped = log.append(contextual);
+        if (stamped.type === 'request') openRequests.set(stamped.requestId, stamped.parentCallId);
+        else if (stamped.type === 'request-resolved') openRequests.delete(stamped.requestId);
         buffer.push(stamped);
         return stamped;
     };
@@ -92,6 +102,12 @@ export function createTurn(options: CreateTurnOptions): ManagedTurn {
         // A turn whose own signal fired is a cancelled turn, whatever the
         // harness reported — unless it failed outright.
         const stopReason: StopReason = signal.aborted && init.stopReason !== 'error' ? 'cancelled' : init.stopReason;
+        // Whoever asked may hear about the end later than the run did. The ids
+        // stay in the map, so that late report is recognised in `emit`.
+        for (const [requestId, parentCallId] of [...openRequests]) {
+            emit({ type: 'request-resolved', requestId, outcome: 'cancel', by: 'cancel', reason: signal.aborted ? 'cancelled' : 'turn ended', at: (options.now ?? Date.now)(), ...(parentCallId !== undefined ? { parentCallId } : {}) });
+            openRequests.set(requestId, parentCallId);
+        }
         emit({
             type: 'turn-end',
             stopReason,
