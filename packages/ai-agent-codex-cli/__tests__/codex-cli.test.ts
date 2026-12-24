@@ -87,6 +87,21 @@ describe('@sigx/ai-agent-codex-cli over JSON-RPC lite (#126)', () => {
 });
 
 describe('@sigx/ai-agent-codex-cli', () => {
+    it('asks as much without a policy as with one, on a resume too; approvalPolicy still decides', async () => {
+        const fake = fakeAppServer({ onTurn: say('x') });
+        const agent = codexCli({ transport: fake.transport });
+        const started = () => fake.requests.at(-1)!.params;
+        const session = await agent.session({ cwd: '/repo' });
+        expect(started()).toMatchObject({ approvalPolicy: 'untrusted' });
+        await agent.session({ cwd: '/repo', policy: () => undefined });
+        expect(started()).toMatchObject({ approvalPolicy: 'untrusted' });
+        await agent.session({ cwd: '/repo', resume: session.ref });
+        expect(fake.requests.at(-1)).toMatchObject({ method: 'thread/resume', params: { approvalPolicy: 'untrusted' } });
+        await agent.session({ cwd: '/repo', approvalPolicy: 'on-request' });
+        expect(started()).toMatchObject({ approvalPolicy: 'on-request' });
+        await agent.dispose();
+    });
+
     it('declares its capabilities and performs the handshake once', async () => {
         const fake = fakeAppServer({ onTurn: say('Hello there') });
         const agent = codexCli({ transport: fake.transport, clientInfo: { name: 'test', version: '1.2.3' } });
@@ -95,7 +110,7 @@ describe('@sigx/ai-agent-codex-cli', () => {
         const session = await agent.session({ cwd: '/repo' });
         expect(fake.requests.map((r) => r.method)).toEqual(['initialize', 'initialized', 'account/read', 'model/list', 'thread/start']);
         expect(fake.requests[0]!.params).toEqual({ clientInfo: { name: 'test', title: null, version: '1.2.3' }, capabilities: { experimentalApi: true, requestAttestation: false } });
-        expect(fake.requests[4]!.params).toMatchObject({ cwd: '/repo', approvalPolicy: 'on-request', sandbox: 'workspace-write' });
+        expect(fake.requests[4]!.params).toMatchObject({ cwd: '/repo', approvalPolicy: 'untrusted', sandbox: 'workspace-write' });
         expect(session.ref).toEqual({ agent: 'codex-cli', v: 1, id: session.id, data: { cwd: '/repo', epoch: 1 } });
         const { events, result } = await drain(session.prompt('hi'));
         expect(types(events)).toEqual(['turn-start', 'user-message', 'ext', 'part-start', 'part-delta', 'part-delta', 'part-end', 'turn-end']);

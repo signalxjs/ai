@@ -171,12 +171,12 @@ export function codexCli(options: CodexCliOptions = {}): CodexCliAgent {
         if (!sessionOptions?.cwd) throw new AgentError('protocol_error', '[sigx ai-agent-codex-cli] session options need a cwd');
         const conn = await connect();
         const tools: readonly AnyTool[] = sessionOptions.tools ?? [];
-        const strict = sessionOptions.policy !== undefined;
         const common: ThreadStartParams = {
             cwd: sessionOptions.cwd,
             ...(sessionOptions.model !== undefined ? { model: sessionOptions.model } : {}),
-            approvalPolicy: sessionOptions.approvalPolicy ?? (strict ? 'untrusted' : 'on-request'),
-            // `workspace-write` either way: the strictest sandbox under which Codex still asks.
+            // The strictest settings under which Codex still asks, with a policy or
+            // without one: then a person is asked, or the session refuses.
+            approvalPolicy: sessionOptions.approvalPolicy ?? 'untrusted',
             sandbox: sessionOptions.sandbox ?? 'workspace-write',
             ...(sessionOptions.system !== undefined ? { baseInstructions: sessionOptions.system } : {}),
             ...(tools.length ? { dynamicTools: toDynamicTools(tools) } : {})

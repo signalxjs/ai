@@ -88,9 +88,11 @@ so their routing is covered by tests against the fake app-server only.
 
 ## Sandbox and approvals
 
-With a `policy`, sessions default to `approvalPolicy: 'untrusted'` and
+Sessions default to `approvalPolicy: 'untrusted'` and
 `sandbox: 'workspace-write'` — the strictest settings under which Codex still
-asks for everything it can ask for. Codex auto-runs commands it deems trusted
+asks for everything it can ask for. Without a `policy` the questions arrive as
+`request` events, and a session with `interactive: false` refuses them. Pass
+`approvalPolicy: 'on-request'` to let Codex decide when to ask. Codex auto-runs commands it deems trusted
 without asking, so the adapter declares `permissions: 'harness-filtered'`.
 Session-scoped grants (`scope: 'session'`) cover exactly what was asked. Codex
 hears a plain `accept` and asks again, which the grant answers. They live in the

@@ -27,9 +27,9 @@ export interface CodexCliOptions {
 }
 
 export interface CodexCliSessionOptions extends CodingSessionOptions {
-    /** Codex's approval policy; `untrusted` when a policy is given and nothing is said. */
+    /** Codex's approval policy. Default `untrusted`: Codex asks before everything it does not trust. */
     readonly approvalPolicy?: AskForApproval;
-    /** Codex's sandbox; `workspace-write` when a policy is given and nothing is said. */
+    /** Codex's sandbox. Default `workspace-write`. */
     readonly sandbox?: SandboxMode;
     readonly effort?: ReasoningEffort;
 }
