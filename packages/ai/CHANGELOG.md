@@ -8,10 +8,12 @@ All notable changes to `@sigx/ai` are documented here. The format follows
 
 ## [0.2.4] - 2026-12-24
 
-### Changed
+### Fixed
 
-- Version bump in lockstep with `@sigx/ai-agent` 0.2.4. No code change
-  in this package.
+- `useChat`: `regenerate()` threw "Cannot read properties of undefined (reading
+  'parts')" while a tool call waited for approval, if the view reads `approvals`
+  (#228). The open call is now dropped with its message, and the question is
+  asked again.
 
 ## [0.2.3] - 2026-12-23
 
