@@ -6,6 +6,15 @@ follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **A session without a `policy` starts with `approvalPolicy: 'untrusted'`**, as
+  one with a policy does. It was `'on-request'`, so Codex decided itself when to
+  ask, and could run commands and change files in its folder without a question.
+  You see more `request` events now, and a session with `interactive: false` and
+  no policy refuses what it let Codex do before. To allow that, give the session
+  a policy, or pass `approvalPolicy: 'on-request'` for the old behaviour.
+
 ## [0.2.4] - 2026-12-24
 
 ### Security
