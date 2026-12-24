@@ -34,6 +34,8 @@ export interface FakePromptApi {
     thought(text: string): Promise<void>;
     toolCall(call: AcpToolCall): Promise<void>;
     permission(request: Omit<AcpRequestPermissionRequest, 'sessionId'>): Promise<AcpRequestPermissionOutcome>;
+    /** Any client method, with this session's id added. */
+    request<R>(method: string, params: object): Promise<R>;
     readFile(path: string): Promise<{ content: string }>;
     writeFile(path: string, content: string): Promise<void>;
     createTerminal(command: string, args?: string[]): Promise<{ terminalId: string }>;
@@ -162,6 +164,7 @@ export function fakeAcpAgent(options: FakeAcpOptions): FakeAcp {
             thought: (text) => peer.notify(ACP_METHODS.sessionUpdate, { sessionId, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text } } }),
             toolCall: (call) => peer.notify(ACP_METHODS.sessionUpdate, { sessionId, update: { sessionUpdate: 'tool_call', ...call } }),
             permission: async (request) => (await peer.request<AcpRequestPermissionResponse>(ACP_METHODS.sessionRequestPermission, { sessionId, ...request })).outcome,
+            request: (method, params) => peer.request(method, { sessionId, ...params }),
             readFile: (path) => peer.request(ACP_METHODS.fsReadTextFile, { sessionId, path }),
             writeFile: async (path, content) => {
                 await peer.request(ACP_METHODS.fsWriteTextFile, { sessionId, path, content });

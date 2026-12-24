@@ -41,6 +41,7 @@ import {
     type ListenFn,
     type QueryFn
 } from '@sigx/ai-agent-claude-code';
+import { permissionKeyFor } from '../src/request';
 
 async function collect<T>(it: AsyncIterable<T>): Promise<T[]> {
     const out: T[] = [];
@@ -1703,6 +1704,34 @@ function scriptFor(scenario: ConformanceScenario): TurnScript {
             return () => [messageStart(), ...textBlocks('Hello!'), ...messageStop(), RESULT()];
     }
 }
+
+describe('permissionKeyFor()', () => {
+    const native = (name: string, input: Record<string, unknown>) => permissionKeyFor(name, name, 'native', input);
+
+    it('a file or web tool is granted for that file, address or query', () => {
+        expect(native('Edit', { file_path: 'C:\\\\repo\\\\a.ts', old_string: 'x', new_string: 'y' })).toBe('Edit:C:\\\\repo\\\\a.ts');
+        expect(native('Write', { file_path: '/repo/a.ts', content: 'x' })).toBe('Write:/repo/a.ts');
+        expect(native('WebFetch', { url: 'https://x.test/a', prompt: 'p' })).toBe('WebFetch:https://x.test/a');
+    });
+
+    it('a command is granted for that command, run the same way', () => {
+        expect(native('Bash', { command: 'ls', description: 'List', timeout: 5 })).toBe('Bash:ls');
+        expect(native('Bash', { command: 'ls', dangerouslyDisableSandbox: true })).toBe('Bash:["ls",{"dangerouslyDisableSandbox":true}]');
+    });
+
+    it('anything else is granted for the call as it was, with the server of an MCP tool', () => {
+        expect(native('EnterWorktree', { name: 'a' })).toBe('EnterWorktree:{"name":"a"}');
+        const mcp = (server: string, input: Record<string, unknown>) => permissionKeyFor(`mcp__${server}__merge`, 'merge', 'mcp', input);
+        expect(mcp('gh', { n: 1 })).toBe('mcp__gh__merge:{"n":1}');
+        expect(mcp('gh', { n: 1 })).not.toBe(mcp('gh', { n: 2 }));
+        expect(mcp('gh', { path: 'a', mode: 'x' })).not.toBe(mcp('gh', { path: 'a', mode: 'y' }));
+        expect(mcp('gh', { n: 1 })).not.toBe(mcp('gl', { n: 1 }));
+    });
+
+    it("one of the app's own tools keeps its key", () => {
+        expect(permissionKeyFor('mcp__sigx-tools__close', 'close', 'client', { id: 1 })).toBe('close:');
+    });
+});
 
 describe('agentConformance: claudeCode(fake query)', () => {
     // The fake CLI always reports SESSION as its session id; a listing that names it stands in for the SDK's session store.

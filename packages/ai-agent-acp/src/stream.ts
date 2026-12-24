@@ -246,7 +246,12 @@ function claim(wanted: string, taken: Set<string>, source: string): string {
     return id;
 }
 
-/** The permission option a decision selects, or `cancelled`. */
+/**
+ * The permission option a decision selects, or `cancelled`. An allow is
+ * `allow_once` even for the session: the session's own grants remember it, and
+ * exactly that; what the agent makes of "always" may be wider than what was
+ * asked. `allow_always` only when the agent offers no other way to say yes.
+ */
 export function toPermissionOutcome(decision: Decision, options: readonly AcpPermissionOption[]): AcpRequestPermissionOutcome {
     const pick = (...kinds: AcpPermissionOption['kind'][]) => {
         for (const kind of kinds) {
@@ -257,7 +262,7 @@ export function toPermissionOutcome(decision: Decision, options: readonly AcpPer
     };
     if (decision.type === 'permission') {
         const chosen =
-            decision.outcome === 'allow' ? (decision.scope === 'session' ? pick('allow_always', 'allow_once') : pick('allow_once', 'allow_always')) : pick('reject_once', 'reject_always');
+            decision.outcome === 'allow' ? pick('allow_once', 'allow_always') : pick('reject_once', 'reject_always');
         return chosen ?? { outcome: 'cancelled' };
     }
     return { outcome: 'cancelled' };

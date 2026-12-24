@@ -222,6 +222,27 @@ export function primaryArg(input: unknown): string {
     return '';
 }
 
+/** Fields of a command that say nothing about what it does. */
+const COMMAND_NOTES = new Set(['command', 'description', 'timeout', 'run_in_background']);
+
+/**
+ * What a session grant covers. A file tool: that file. A web tool: that address
+ * or query. A command: that command, run the same way. One of the app's own
+ * tools: as before, the tool with its main argument. Anything else, MCP tools
+ * included: the call exactly as it was.
+ */
+export function permissionKeyFor(rawName: string, name: string, source: 'client' | 'native' | 'mcp', input: Readonly<Record<string, unknown>>): string {
+    const main = primaryArg(input);
+    if (source === 'client') return `${name}:${main}`;
+    const category = source === 'native' ? categoryFor(name) : undefined;
+    if (category === 'execute' && typeof input.command === 'string') {
+        const how = Object.fromEntries(Object.entries(input).filter(([k]) => !COMMAND_NOTES.has(k)));
+        return `${name}:${Object.keys(how).length ? JSON.stringify([input.command, how]) : input.command}`;
+    }
+    if (main && (category === 'read' || category === 'edit' || category === 'search' || category === 'fetch')) return `${name}:${main}`;
+    return `${rawName}:${JSON.stringify(input)}`;
+}
+
 export function categoryFor(name: string): string | undefined {
     return categoryOf(name);
 }

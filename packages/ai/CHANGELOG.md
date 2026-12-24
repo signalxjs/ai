@@ -6,6 +6,8 @@ All notable changes to `@sigx/ai` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-24
+
 ### Fixed
 
 - `useChat`: `regenerate()` threw "Cannot read properties of undefined (reading

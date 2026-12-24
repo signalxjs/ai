@@ -253,7 +253,7 @@ export function createCodexSession(deps: CodexSessionDeps): CodexSession {
             case CODEX_METHODS.commandApproval:
                 return approveCommand(params as CommandExecutionRequestApprovalParams, resolve);
             case CODEX_METHODS.fileChangeApproval:
-                return approveFileChange(params as FileChangeRequestApprovalParams, resolve);
+                return approveFileChange(params as FileChangeRequestApprovalParams, resolve, mapper.changedPaths((params as FileChangeRequestApprovalParams).itemId));
             case CODEX_METHODS.permissionsApproval:
                 return approvePermissions(params as PermissionsRequestApprovalParams, resolve);
             case CODEX_METHODS.userInput:

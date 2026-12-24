@@ -6,6 +6,31 @@ follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-24
+
+### Security
+
+- `denyOutside` could miss a file that an agent wanted to touch, so a policy
+  that allows edits inside a folder could also allow one outside it. It now sees
+  all files that a request names, and asks when none is named. Update the agent
+  adapters together with this package.
+
+### Changed
+
+- `denyOutside` answers `'ask'` for an agent's file tool (category `read`,
+  `edit`, `delete` or `move`) that names no path, instead of having no opinion.
+  A person is asked, and with `interactive: false` the call is refused. The
+  app's own tools (`source: 'client'`), commands and searches are as before.
+  If a policy relied on a later rule such as `allowCategories(['edit'])`
+  allowing such a call, put a rule for that tool before `denyOutside`.
+
+### Fixed
+
+- `denyOutside` and `pathsOf` see more of the files a request names:
+  `grantRoot`, a second list of locations (`toolLocations`), and, for a `read`,
+  the glob in `pattern` (its part before the first wildcard; a glob that could
+  leave the folder after it is `'ask'`). A home folder (`~/…`) is outside.
+
 ## [0.2.3] - 2026-12-23
 
 ### Changed
