@@ -288,8 +288,8 @@ importers:
         version: link:../ai-agent-node
     devDependencies:
       '@agentclientprotocol/sdk':
-        specifier: 1.9.0
-        version: 1.9.0(zod@4.6.7)
+        specifier: 2.16.1
+        version: 2.16.1(zod@4.6.7)
       '@sigx/ai':
         specifier: workspace:*
         version: link:../ai
@@ -484,10 +484,14 @@ importers:
 
 packages:
 
-  '@agentclientprotocol/sdk@1.9.0':
-    resolution: {integrity: sha512-saCOTPYBK1iqWqJFAYHXbg3+zCoFXyZZFoqQAwdTWkbrZZPpAETr80QOnYr2l+dzPwL0jpNhn3eDY8MoEIDbUA==}
+  '@agentclientprotocol/sdk@2.16.1':
+    resolution: {integrity: sha512-3+rJtBJ5DIKW6pqMV1Ny1rLi3SNlnOrvOZleS5TzFHpj/kvzqhrqIjW6duuroxxy0Wluiykw6uOM487Qda78QA==}
     peerDependencies:
-      zod: ^3.25.0 || ^4.0.0
+      '@modelcontextprotocol/server': ^2.4.0
+      zod: ^3.25.76 || ^4.0.0
+    peerDependenciesMeta:
+      '@modelcontextprotocol/server':
+        optional: true
 
   '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.357':
     resolution: {integrity: sha512-GUIau2PIdq1YilyprFHsCCdf+xNDhT7ECeo0IqLFrFgjAmL1Hh/rReQotO0nsJbWCZrzwJE88BE1pKdmnJDdyw==}
@@ -1160,6 +1164,7 @@ packages:
   '@sigx/richtext@0.5.0':
     resolution: {integrity: sha512-bdUoNtKNPek+MQEHK/j4IkW5augL2hu2/1g9gEqTjMgcOZEi3zY947VXsKrModrPW9wBcELU9PAuwnRuavVKMQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
+    deprecated: 'Security fix in 0.6.1: a link in a read-only editor could run a script. Please update. GHSA-239q-xxf7-2pg5'
     peerDependencies:
       '@sigx/reactivity': ^1.0.0
       '@sigx/runtime-core': ^1.0.0
@@ -1171,6 +1176,7 @@ packages:
   '@sigx/runtime-core@1.1.0':
     resolution: {integrity: sha512-LU1KEd6bzMybc6QYLfrzs+7ZC3kkIQuSJ1BTFHXKJ2pw5ZDsAkbJu7t/WuJ0WKeYrJgb/SGpX/NSEcLHPZZ+XQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
+    deprecated: 'Security fix in 1.1.4, please update: GHSA-92x3-2fj3-52fm'
     peerDependencies:
       '@sigx/reactivity': ^1.1.0
 
@@ -1186,6 +1192,7 @@ packages:
 
   '@sigx/server-renderer@1.1.0':
     resolution: {integrity: sha512-vdTXGu4Z+XmKUPn6MBmZARhFImfWb18MPSKVNBd/r64+70c9cjutSSOHF42p78XNRzzB6TqM+gZcu5XBdnbehA==}
+    deprecated: 'Security fix in 1.1.4, please update: GHSA-92x3-2fj3-52fm'
     peerDependencies:
       sigx: ^1.1.0
 
@@ -2034,6 +2041,7 @@ packages:
   sigx@1.1.0:
     resolution: {integrity: sha512-xe7qWnavAkH1m9E7T0Y1WynYQOFHVrFT0cnyiAzdCMiVuaGlWqvaykEghPAtSNgSo5YYh44CuhZxdwsrbComrg==}
     engines: {node: ^20.19.0 || >=22.12.0}
+    deprecated: 'Security fix in 1.1.4, please update: GHSA-92x3-2fj3-52fm'
 
   size-limit@11.2.0:
     resolution: {integrity: sha512-2kpQq2DD/pRpx3Tal/qRW1SYwcIeQ0iq8li5CJHQgOC+FtPn2BVmuDtzUCgNnpCrbgtfEHqh+iWzxK+Tq6C+RQ==}
@@ -2234,7 +2242,7 @@ packages:
 
 snapshots:
 
-  '@agentclientprotocol/sdk@1.9.0(zod@4.6.7)':
+  '@agentclientprotocol/sdk@2.16.1(zod@4.6.7)':
     dependencies:
       zod: 4.6.7
 
