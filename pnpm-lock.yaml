@@ -288,8 +288,8 @@ importers:
         version: link:../ai-agent-node
     devDependencies:
       '@agentclientprotocol/sdk':
-        specifier: 1.9.0
-        version: 1.9.0(zod@4.6.7)
+        specifier: 2.16.1
+        version: 2.16.1(zod@4.6.7)
       '@sigx/ai':
         specifier: workspace:*
         version: link:../ai
@@ -484,10 +484,14 @@ importers:
 
 packages:
 
-  '@agentclientprotocol/sdk@1.9.0':
-    resolution: {integrity: sha512-saCOTPYBK1iqWqJFAYHXbg3+zCoFXyZZFoqQAwdTWkbrZZPpAETr80QOnYr2l+dzPwL0jpNhn3eDY8MoEIDbUA==}
+  '@agentclientprotocol/sdk@2.16.1':
+    resolution: {integrity: sha512-3+rJtBJ5DIKW6pqMV1Ny1rLi3SNlnOrvOZleS5TzFHpj/kvzqhrqIjW6duuroxxy0Wluiykw6uOM487Qda78QA==}
     peerDependencies:
-      zod: ^3.25.0 || ^4.0.0
+      '@modelcontextprotocol/server': ^2.4.0
+      zod: ^3.25.76 || ^4.0.0
+    peerDependenciesMeta:
+      '@modelcontextprotocol/server':
+        optional: true
 
   '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.357':
     resolution: {integrity: sha512-GUIau2PIdq1YilyprFHsCCdf+xNDhT7ECeo0IqLFrFgjAmL1Hh/rReQotO0nsJbWCZrzwJE88BE1pKdmnJDdyw==}
@@ -2238,7 +2242,7 @@ packages:
 
 snapshots:
 
-  '@agentclientprotocol/sdk@1.9.0(zod@4.6.7)':
+  '@agentclientprotocol/sdk@2.16.1(zod@4.6.7)':
     dependencies:
       zod: 4.6.7
 
