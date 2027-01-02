@@ -10,7 +10,7 @@
         "typecheck": "tsc --noEmit"
     },
     "dependencies": {
-        "@anthropic-ai/sdk": "^0.137.0",
+        "@anthropic-ai/sdk": "^1.25.0",
         "@sigx/ai": "workspace:*",
         "@sigx/ai-anthropic": "workspace:*",
         "@sigx/ai-openai": "workspace:*",
